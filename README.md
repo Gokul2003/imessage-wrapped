@@ -37,7 +37,12 @@ when it is missing and can open the right page. By hand:
    not in the list, click **+** and add it. Terminal is in Applications > Utilities.
 3. Quit that app completely (Command-Q), open it again, and run `./wrapped` again.
 
-You can turn the switch off again afterwards.
+**On macOS 27.3 or newer** step 2 is longer: click **+**, choose the app and click **Add**, then
+**Bypass System Protections**. Click **OK** next to each of the three warnings (scroll down for the
+third), then **Turn On Full Disk Access**, enter your password and click **Modify Settings**. The
+warnings are about everything that app could do; this program only reads your messages and contacts.
+
+You can take the permission away again afterwards.
 
 ## Options
 
@@ -122,7 +127,8 @@ Start with `./wrapped --check`. It says what is ready and what is not.
 - **"Operation not permitted", or it keeps asking for Full Disk Access:** the switch must be on for
   the app you type in, and that app must be quit completely and reopened afterwards.
 - **Fewer messages than on your iPhone:** the Mac only knows what it has synced. Turn on Messages in
-  iCloud on both, open Messages on the Mac and give it time. Deleted messages, and those removed by
+  iCloud on both, open Messages on the Mac and give it time. If the story starts later than you
+  expect, check **Messages > Settings > General > Keep messages** too. Deleted messages, and those removed by
   a "Keep Messages" limit, are gone.
 - **Names are missing:** open the Contacts app and check that the people are there.
 - **"Permission denied" when starting:** run `bash wrapped` instead of `./wrapped`.

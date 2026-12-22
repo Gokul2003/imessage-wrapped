@@ -315,6 +315,14 @@ database_state() {
   esac
 }
 
+# macOS 27.3 replaced the switch with a list of warnings to accept.
+macos_asks_more() {
+  local major minor
+  IFS=. read -r major minor _ <<< "$(sw_vers -productVersion 2>/dev/null)"
+  case ${major:-x}${minor:-0} in *[!0-9]*) return 1 ;; esac
+  [ "$major" -gt 27 ] || { [ "$major" -eq 27 ] && [ "${minor:-0}" -ge 3 ]; }
+}
+
 explain_full_disk_access() {
   local app answer pane="x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
   say ""
@@ -326,15 +334,30 @@ then connect again and run ./wrapped."
     return
   fi
   app=$(terminal_app) || app="your terminal app"
-  say "Give Full Disk Access to: $app
+  if macos_asks_more; then
+    say "Give Full Disk Access to: $app
+
+  1. Open System Settings > Privacy & Security, then click Full Disk Access.
+  2. Click +, choose $app and click Add. (Terminal is in Applications > Utilities.)
+     If it is already in the list but does not work, remove it with - first.
+  3. Click \"Bypass System Protections\". macOS shows three warnings: click OK next to
+     each one (scroll down for the third), then \"Turn On Full Disk Access\".
+  4. Enter your password and click \"Modify Settings\".
+  5. Quit $app completely (Command-Q), open it again, and run ./wrapped again.
+
+The warnings are about everything $app could do. ./wrapped only reads your messages
+and contacts."
+  else
+    say "Give Full Disk Access to: $app
 
   1. Open System Settings > Privacy & Security > Full Disk Access.
   2. Turn on the switch for $app. If it is not in the list, click + and add it
      (Terminal is in Applications > Utilities).
   3. Quit $app completely (Command-Q), open it again, and run ./wrapped again."
+  fi
   [ -n "${TMUX:-}" ] && say "     You are in tmux: also run \"tmux kill-server\" first."
   say "
-Nothing leaves your Mac. You can turn the switch off again when you are done."
+Nothing leaves your Mac. You can take the permission away again when you are done."
   if [ -t 0 ] && [ -t 1 ]; then
     printf '\nOpen that settings page now? [Y/n] '
     read -r answer || answer=n

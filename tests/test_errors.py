@@ -268,3 +268,21 @@ def test_an_address_book_that_is_not_allowed(tmp_path):
         assert "Full Disk Access" in run_main(tmp_path, home=tmp_path / "home").ok().out
     finally:
         book.chmod(0o755)
+
+
+@pytest.mark.background
+@pytest.mark.parametrize("first, warned", [((2025, 11, 24), True), ((2025, 1, 5), False), ((2024, 6, 1), False)])
+def test_says_when_older_messages_seem_to_be_missing(tmp_path, first, warned):
+    m = FakeMac()
+    ana = m.saved("Ana", "Castellan", "+12025550101")
+    c = m.direct(ana)
+    if first[0] == 2024:
+        m.send(c, ana, m.local(*first), "hello from last year")
+    for i in range(12):
+        m.send(c, (ME, ana)[i % 2], m.local(2025, *((11, 24 + i // 2) if first[0] == 2024 else (first[1], first[2] + i // 2))), "plain words here")
+    run = run_main(tmp_path, "--year", "2025", mac=m).ok()
+    assert ("no messages from before November 24, 2025" in run.out) == warned
+    page = (tmp_path / "output" / "story_2025.html")
+    pages = [page] if page.exists() else list(tmp_path.rglob("story_2025.html"))
+    assert len(pages) == 1
+    assert ("From Nov 24 to" in pages[0].read_text(encoding="utf-8")) == warned

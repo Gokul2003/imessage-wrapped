@@ -9,7 +9,8 @@ This needs a shell on their Mac. In a chat without one, walk the person through 
    Python packages on the first run, so ask for the approval you need. Allow about 5 minutes.
    Options: `--year 2025`, `--all-time`, `--no-photos` (initials instead of faces), `--check`.
 3. If it reports missing Full Disk Access, stop and ask the person to do this themselves: System Settings >
-   Privacy & Security > Full Disk Access, turn on the app you are running in (the message names it), quit that
+   Privacy & Security > Full Disk Access, turn on the app you are running in (the message names it, and lists
+   the extra steps of macOS 27.3 and newer), quit that
    app completely and reopen it. Then run `./wrapped` again. Never try to work around this permission.
 4. The story opens in the default browser. To open it again, or in Chrome:
    `open -a "Google Chrome" output/story_<year>.html` (`output/story.html` for all time).

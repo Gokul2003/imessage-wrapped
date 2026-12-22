@@ -120,6 +120,19 @@ def _describe_contacts(book):
     return f'{why}, so people show up as "Unsaved ·1234", the last digits of their number.'
 
 
+def _late_start(df, year):
+    """A hint when this Mac seems to lack the older messages of the year, otherwise None."""
+    from story.data import starts_late
+    days = df['datetime'].dt.date
+    in_year = days[df['year'] == year] if year is not None else days[:0]
+    if not len(in_year) or not starts_late(in_year.min(), days.min()):
+        return None
+    first = in_year.min()
+    return (f"Note: this Mac has no messages from before {first:%B} {first.day}, {year}. If you texted before that,\n"
+            "they are not synced to this Mac. In Messages > Settings, turn on Messages in iCloud and set\n"
+            "\"Keep messages\" to Forever, let it sync, then run this again.")
+
+
 def _write_page(html, filename):
     """Write a page in one step, so that a full disk does not leave half of it behind."""
     path = config.OUTPUT_DIR / filename
@@ -164,6 +177,9 @@ def main(year=None, photos=True):
     print("\n" + "=" * 60)
     print("Done!")
     print(f"Data saved to: {config.DATA_DIR}")
+    note = _late_start(df_all, year)
+    if note:
+        print(f"\n{note}")
     print("\nOpen the story with (its last card links to the full report):")
     print(f"  open '{story_path}'")
     print("=" * 60)

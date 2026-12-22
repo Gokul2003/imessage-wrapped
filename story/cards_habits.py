@@ -11,7 +11,7 @@ import math
 import random
 import re
 
-from report import esc, fmt_compact, fmt_date, fmt_hour, fmt_int, fmt_month
+from report import esc, fmt_compact, fmt_date, fmt_hour, fmt_int, fmt_md, fmt_month
 
 from .words import avatar, count, nb, plural
 
@@ -97,6 +97,9 @@ def _when(S):
         return 'of all time'
     if not label:
         return ''
+    a, b = _date(S.get('first_date')), _date(S.get('last_date'))
+    if S.get('starts_late') and a and b:
+        return f'from {fmt_md(a)} to {fmt_date(b)}'
     if S.get('partial') and S.get('through'):
         return f"in {label}, through {S['through']}"
     return f'in {label}'

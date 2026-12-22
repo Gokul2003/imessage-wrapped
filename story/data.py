@@ -250,6 +250,12 @@ class _Ctx:
 
 # ---------------------------------------------------------------- headline
 
+def starts_late(first, oldest):
+    """True when this Mac has nothing from before the year and the year itself starts after January: the
+    older messages are probably missing here (not synced, or removed by "Keep messages")."""
+    return bool(first and oldest and oldest >= first and (first.month, first.day) > (1, 31))
+
+
 def _headline(c, S):
     st = c.stats
     first, last = c.first, c.last
@@ -263,6 +269,7 @@ def _headline(c, S):
     S.update(mode='year' if c.year_mode else 'all', year=int(c.fy) if (c.year_mode and c.fy) else None,
              period_label=label, through=_md(last), partial=running,
              first_date=_iso(first), last_date=_iso(last), days_in_range=st.get('days_in_range'),
+             starts_late=starts_late(first, c.ever['day'].min().date() if c.ever is not None else None) if c.year_mode else None,
              total=c.total,
              sent=st.get('total_sent', c.kw.get('total_sent')),
              received=st.get('total_received', c.kw.get('total_received')),
@@ -1116,7 +1123,7 @@ _BUILDERS = [
     ('newcomer', _newcomer), ('streak', _streak), ('busiest_day', _busiest_day), ('clock', _clock),
     ('reply', _reply), ('emoji', _emoji), ('phrases', _phrases),
 ]
-_HEAD_KEYS = ('mode', 'year', 'period_label', 'through', 'partial', 'first_date', 'last_date', 'days_in_range',
+_HEAD_KEYS = ('mode', 'year', 'period_label', 'through', 'partial', 'first_date', 'last_date', 'days_in_range', 'starts_late',
               'total', 'sent', 'received', 'people_count', 'avg_per_day', 'active_days')
 
 

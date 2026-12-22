@@ -277,6 +277,18 @@ def test_missing_permission_is_explained_before_the_setup(mac):
     assert_plain_failure(remote, "Remote Login")
 
 
+@pytest.mark.parametrize("version, longer", [("12.7.6", False), ("15.5", False), ("27.0.1", False), ("27.2", False),
+                                             ("27.3", True), ("27.3.1", True), ("27.10", True), ("28", True), ("28.0", True), ("", False)])
+def test_permission_steps_fit_the_macos_version(mac, version, longer):
+    fake = mac.python.parent / "sw_vers"
+    fake.write_text(f'#!/bin/bash\necho "{version}"\n')
+    fake.chmod(0o755)
+    mac.db.chmod(0)
+    said = mac.run().stdout + mac.run().stderr
+    assert ("Bypass System Protections" in said) == longer and ("Turn on the switch" in said) != longer
+    assert "Quit" in said and "run ./wrapped again" in said and "Nothing leaves your Mac" in said
+
+
 @pytest.mark.parametrize("answer, opened", [("\n", True), ("y\n", True), ("n\n", False)])
 def test_offers_to_open_the_settings_page(mac, answer, opened):
     mac.db.chmod(0)
