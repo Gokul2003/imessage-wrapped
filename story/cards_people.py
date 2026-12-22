@@ -12,7 +12,7 @@ import random
 
 from report import esc, fmt_date, fmt_int, fmt_md, fmt_month, fmt_pct, to_date
 
-from .words import count, nb, plural
+from .words import avatar, count, nb, plural
 
 INK, CREAM = '#0E0E10', '#FFF3E0'
 COBALT, CORAL, LIME, PINK = '#2B4BFF', '#FF5A3C', '#D4FF3A', '#FF9BD2'
@@ -135,6 +135,12 @@ def _span(S):
     return f'{fmt_md(a)} to {fmt_md(b)}'
 
 
+def _photo(S, *names):
+    """True when at least one of these people has a contact photo."""
+    have = S.get('photos') or {}
+    return any(have.get(n) for n in names)
+
+
 # ── Cards ─────────────────────────────────────────────────────────────────────────────────
 def card_intro(S):
     label = str(S.get('period_label') or S.get('year') or '').strip()
@@ -171,8 +177,19 @@ def card_guess(S):
     answer = g.get('answer')
     if len(options) < 2 or answer not in options or not S.get('number_one'):
         return None
+    options = options[:4]
+    faces = _photo(S, *options)
     btns = []
-    for i, name in enumerate(options[:4]):
+    for i, name in enumerate(options):
+        if faces:
+            # A picture message with the name as its caption
+            txt, size = _name(name, 34, 7.6, 1)
+            if size < 6:
+                txt, size = _name(name, 34, 5.6)
+            btns.append(
+                f'<li style="--k:{i}"><button type="button" data-stop class="bub {"tr" if i % 2 else "tl"} op" '
+                f'data-n="{esc(name)}" data-k="{int(name == answer)}" style="--fs:{size}">{avatar(S, name, "sq")}<span class="cp"><span data-w="36">{txt}</span></span></button></li>')
+            continue
         size = _fs(name, 66, 11.5)
         txt = esc(name)
         if size < 7:
@@ -181,6 +198,7 @@ def card_guess(S):
             f'<li style="--k:{i}"><button type="button" data-stop class="bub {"tr" if i % 2 else "tl"} op" '
             f'data-n="{esc(name)}" data-k="{int(name == answer)}" style="--fs:{size}"><span data-w="70">{txt}</span></button></li>')
     when = 'over the years' if S.get('mode') == 'all' else f'in {S.get("period_label") or "this year"}'
+    ask = f'Your most one-on-one messages {esc(when)} were with…'
     pops = ''.join(
         f'<i class="bub {"tl" if i % 2 else "tr"}" style="--a:{i * 30 + 8}deg;--c:{c}"></i>'
         for i, c in enumerate([LIME, CORAL, SUN, TEAL, CREAM, VIOLET] * 2))
@@ -190,13 +208,13 @@ def card_guess(S):
         '<span class="yes" aria-hidden="true"><span class="s1">Well well</span><span class="s2">Yes!</span></span>'
         '<span class="no" aria-hidden="true"><span class="s1">Oof</span><span class="s2">Nope</span></span></h2>'
         f'<div class="pops" aria-hidden="true">{pops}</div></div>'
-        f'<p class="sub" aria-live="polite" data-ask="Who did you trade the most messages with {esc(when)}?" '
+        f'<p class="sub" aria-live="polite" '
         'data-yes="You know your own thumbs." data-no="Good guess, though. The answer’s next.">'
-        f'Who did you trade the most messages with {esc(when)}?</p>'
-        f'<ul class="ops">{"".join(btns)}</ul>'
-        '<p class="hint" aria-hidden="true"><span></span>Tap a name to lock it in</p>'
+        f'{nb(ask)}</p>'
+        f'<ul class="ops{f" fc n{len(options)}" if faces else ""}">{"".join(btns)}</ul>'
+        f'<p class="hint" aria-hidden="true"><span></span>Tap {"a face" if faces else "a name"} to lock it in</p>'
     )
-    return {'html': html, 'bg': PINK, 'ink': INK, 'accent': CORAL, 'duration': 2600, 'hold': True,
+    return {'html': html, 'bg': PINK, 'ink': INK, 'accent': CORAL, 'duration': 2600, 'hold': True, 'cls': 'ph' if faces else '',
             'label': 'Guess your number one'}
 
 
@@ -238,10 +256,12 @@ def card_numberone(S):
     name, total = n.get('name'), n.get('total')
     if not name or not total:
         return None
-    lines, base = _lines(name, 89, 60, 3)
+    face = _photo(S, name)
+    # Under a photo the name takes at most two lines, and a short one stays small enough to leave the face alone
+    lines, base = _lines(name, 89, 38, 2) if face else _lines(name, 89, 60, 3)
     rows, k, height = [], 0, 0.0
     for ln in lines:
-        size = min(_fs(ln, 89, 60), base * 1.7)
+        size = min(_fs(ln, 89, 38 if face else 60), base * 1.7)
         height += size * .86
         if ln.isascii():
             inner = ''
@@ -252,7 +272,7 @@ def card_numberone(S):
         else:
             inner = f'<span style="--k:{k}">{esc(ln)}</span>'
             k += 3
-        rows.append(f'<span class="ln" data-fit style="--fs:{size}">{inner}</span>')
+        rows.append(f'<span class="ln" data-fit data-t="{esc(ln)}" style="--fs:{size}">{inner}</span>')
     # The last line again, squashed further each time: it fills whatever height is left over
     echo = ''.join(f'<span style="--e:{j}">{esc(lines[-1])}</span>' for j in range(3))
     stretch = max(1.0, min(3.1, 76 / height))
@@ -265,6 +285,18 @@ def card_numberone(S):
         bits.append(f'about {fmt_int(per_day)} a day')
     line = f'<p class="r" style="--d:17">That’s {nb(esc(", ".join(bits)))}.</p>' if bits else ''
     heap, air = _pile()
+    if face:
+        html = (
+            f'<div class="pile" aria-hidden="true">{heap}</div>'
+            '<p class="kk r" style="--d:0">Your #1 is</p>'
+            f'<div class="pic"><i class="bub tr bk" aria-hidden="true"></i>{avatar(S, name, "sq")}'
+            '<span class="ty" aria-hidden="true"><b></b><b></b><b></b></span></div>'
+            f'<h2 class="nm dsp" aria-label="{esc(name)}">{"".join(rows)}</h2>'
+            f'<div class="st"><p class="big dsp r" style="--d:15;--fs:{_fsn(total, 80, 23)}">{_cu(total)}</p>'
+            f'<p class="r" style="--d:16"><strong>{plural(total, "message")} between you two.</strong></p>{line}</div>'
+        )
+        return {'html': html, 'bg': VIOLET, 'ink': CREAM, 'accent': LIME, 'duration': 8500, 'cls': 'ph',
+                'label': f'Your number one is {name}, {count(total, "message")} between you two'}
     html = (
         f'<div class="pile" aria-hidden="true">{heap}</div>'
         f'<div class="kr"><p class="kk r" style="--d:0">Your #1 is</p><div class="pile" aria-hidden="true">{air}</div></div>'
@@ -277,17 +309,54 @@ def card_numberone(S):
             'label': f'Your number one is {name}, {count(total, "message")} between you two'}
 
 
-def _beside_bar(name, bar, total):
+def _beside_bar(name, bar, total, edge):
     """Where the rank and name of a runner-up go: on its bar if they fit there, or else after it, so
     the end of a bar does not cut through a word. All in cqw: (rank x, name x, room, markup, size)."""
-    end = 100 - 5.5 - 5.2 * _em('0' * len(total)) - 2.4       # where the count starts
+    end = edge - 5.2 * _em('0' * len(total)) - 2.4            # where the count starts
     rank = 5 if bar >= 13 else bar + 5
     after = max(bar + 6.4, rank + 10)
-    best = max(((left, room, *_name(name, room, 11, 2)) for left, room in ((15, bar - 18), (after, end - after)) if room > 8),
+    best = max(((left, room, *_name(name, room, 11, 2)) for left, room in ((15, min(bar - 3, end) - 15), (after, end - after)) if room > 8),
                key=lambda o: o[3], default=None)
     if best and best[3] >= 4.6:
         return rank, *best
     return 5, 15, end - 15, *_name(name, end - 15, 11, 2)     # a long name: let it run across the end
+
+
+def _count_edge(bar_end, total):
+    """Where a count ends, in cqw: at the margin, or inside its bar when the end of the bar would cut through it."""
+    start = 94.5 - 5.2 * _em('0' * len(fmt_int(total)))
+    return bar_end - 3 if start - 1.5 < bar_end < 97.5 else 94.5
+
+
+_TILE, _TILE1 = 19, 43     # cqw: the pictures of #2 to #5, and of #1
+
+
+def _photo_row(S, p, i, n, top, lead, colour):
+    """A row that starts with a picture. Every bar is measured from the edge of the small pictures."""
+    bar, end = (94 - _TILE) * p['total'] / top, 94.5
+    if i == 0:
+        rank, left, room = 0, _TILE1 + 4, 94 - _TILE1 - 7
+        txt, size = _name(p['name'], room, 19, 3)
+    else:
+        end = _count_edge(_TILE + bar, p['total'])
+        room_end = end - 5.2 * _em('0' * len(fmt_int(p['total']))) - 2.4
+        on = bar >= 9                                        # the rank stands on the bar
+        rank = _TILE + (3 if on else bar + 2)
+        after = max(_TILE + bar + 2.6, rank + 7)
+
+        def fit(left, room):
+            txt, size = _name(p['name'], room, 9.6, 1)
+            return (left, room, txt, size) if size >= 6.6 else (left, room, *_name(p['name'], room, 8.4, 2))
+
+        best = max((fit(left, room) for left, room in ((_TILE + 10, min(bar - 2, room_end - _TILE) - 10), (after, room_end - after))
+                    if room > 8), key=lambda o: o[3], default=None)
+        # A long name: let it run across the end of the bar
+        left, room, txt, size = best if best and best[3] >= 3.9 else fit(_TILE + 10, room_end - _TILE - 10)
+    return (
+        f'<li style="--w:{bar:.1f};--c:{colour};--k:{n - 1 - i};--rx:{rank:.1f};--nx:{left:.1f};--cr:{100 - end:.1f}">'
+        f'<i class="bub tr bar" aria-hidden="true"></i>{avatar(S, p["name"], "sq")}'
+        f'<span class="rk dsp" aria-hidden="true">{i + 1}</span><span class="nm dsp" data-w="{room + 1:.1f}" style="--fs:{size}">{txt}</span>'
+        f'<span class="ct">{lead if i == 0 else fmt_int(p["total"])}</span></li>')
 
 
 def card_topfive(S):
@@ -305,21 +374,26 @@ def card_topfive(S):
         lead = f'{a / b:.1f}'.removesuffix('.0') + '× as many as #2'
     else:
         lead = f'{fmt_int(a - b)} ahead of #2' if a > b else 'Tied with #2'
+    faces = _photo(S, *(p['name'] for p in people))
     rows = []
     for i, p in enumerate(people):
         first = i == 0
+        if faces:
+            rows.append(_photo_row(S, p, i, len(people), top, lead, colours[p['name']]))
+            continue
         if first:
-            rank, left, room = 5, 15, 74
+            rank, left, room, edge = 5, 15, 74, 94.5
             txt, size = _name(p['name'], room, 22, 2)
         else:
-            rank, left, room, txt, size = _beside_bar(p['name'], 94 * p['total'] / top, fmt_int(p['total']))
+            edge = _count_edge(94 * p['total'] / top, p['total'])
+            rank, left, room, txt, size = _beside_bar(p['name'], 94 * p['total'] / top, fmt_int(p['total']), edge)
         rows.append(
-            f'<li style="--w:{p["total"] / top:.4f};--c:{colours[p["name"]]};--k:{len(people) - 1 - i};--at:{rank:.1f};--gap:{left - rank - 7.6:.1f}">'
+            f'<li style="--w:{p["total"] / top:.4f};--c:{colours[p["name"]]};--k:{len(people) - 1 - i};--at:{rank:.1f};--gap:{left - rank - 7.6:.1f};--cr:{100 - edge:.1f}">'
             f'<i class="bub tr bar" aria-hidden="true"></i><span class="rk dsp" aria-hidden="true">{i + 1}</span>'
             f'<span class="nm dsp" data-w="{room + 1:.1f}" style="--fs:{size}">{txt}</span><span class="ct">{lead if first else fmt_int(p["total"])}</span></li>')
     html = (f'<h2 class="tt dsp"><span class="r" style="--d:0">Your</span> <span class="r" style="--d:1">top {word}</span></h2>'
-            f'<ol class="rows">{"".join(rows)}</ol>')
-    return {'html': html, 'bg': CREAM, 'ink': INK, 'accent': CORAL, 'duration': 9000,
+            f'<p class="sub r" style="--d:2">{nb("By one-on-one messages")}</p><ol class="rows">{"".join(rows)}</ol>')
+    return {'html': html, 'bg': CREAM, 'ink': INK, 'accent': CORAL, 'duration': 9000, 'cls': 'ph' if faces else '',
             'label': f'Your top {word} people by messages'}
 
 
@@ -338,29 +412,35 @@ def card_months(S):
         else:
             runs.append({'name': it.get('name'), 'at': i, 'n': 1})
     wide = max(len(str(it['label'])) for it in items) > 3
+    faces = _photo(S, *(r['name'] for r in runs))
     marks = ''.join(f'<span class="mo" style="grid-row:{i + 1};--k:{i}">{esc(it["label"])}</span>' for i, it in enumerate(items))
     blocks = []
     for r in runs:
         if not r['name']:
             continue
         room = 71 if wide else 74
+        face = ''
+        if _photo(S, r['name']):
+            # The picture is as tall as the block and a little wider than that, up to 34cqw
+            face = avatar(S, r['name'], 'sq')
+            room -= min(34, 19 * r['n']) + 2
         txt, size = esc(r['name']), _fs(r['name'], room, 24)
         if r['n'] >= 3 and size < 9:
             txt, size = _name(r['name'], room, 24)
         note = f'<small>{r["n"]} {unit}s straight</small>' if r['n'] >= 3 else ''
         blocks.append(
-            f'<div class="bub tl run{" lg" if note else ""}" style="grid-row:{r["at"] + 1}/span {r["n"]};--n:{r["n"]};--k:{r["at"]};'
-            f'--c:{colours.get(r["name"], CREAM)};--fs:{size}"><span class="nm dsp" data-w="{room + 1}" style="--l:{1 + txt.count("<br>")}">{txt}</span>{note}</div>')
+            f'<div class="bub tl run{" lg" if note else ""}{" fa" if face else ""}" style="grid-row:{r["at"] + 1}/span {r["n"]};--n:{r["n"]};--k:{r["at"]};'
+            f'--c:{colours.get(r["name"], CREAM)};--fs:{size}"><span class="nm dsp" data-w="{room + 1}" style="--l:{1 + txt.count("<br>")}">{txt}</span>{note}{face}</div>')
     leaders = len({it['name'] for it in named})
     if leaders == 1:
-        sub = f'One person. Every single {unit}.'
+        sub = f'One-on-one, it was one person every {unit}.'
     elif leaders == len(named):
-        sub = f'A new #1 every {unit}.'
+        sub = f'One-on-one, a new #1 every {unit}.'
     else:
-        sub = f'{leaders} people took a turn at #1.'
-    html = (f'<h2 class="tt dsp r" style="--d:0">Who ran<br>each {unit}</h2><p class="sub r" style="--d:2">{esc(sub)}</p>'
+        sub = f'{leaders} people took a turn at #1, one-on-one.'
+    html = (f'<h2 class="tt dsp r" style="--d:0">Who ran<br>each {unit}</h2><p class="sub r" style="--d:2">{nb(esc(sub))}</p>'
             f'<div class="seq{" wide" if wide else ""}" style="--N:{len(items)}">{marks}{"".join(blocks)}</div>')
-    return {'html': html, 'bg': COBALT, 'ink': CREAM, 'accent': LIME, 'duration': 9000,
+    return {'html': html, 'bg': COBALT, 'ink': CREAM, 'accent': LIME, 'duration': 9000, 'cls': 'ph' if faces else '',
             'label': f'Who you messaged most in each {unit}'}
 
 
@@ -380,29 +460,41 @@ def card_newcomer(S):
     txt, size = _name(name, 88, 30, 2)
     kick = f'Zero texts in {bl}. Then came' if before == 0 else f'Quiet in {bl}. Then came'
     last = to_date(S.get('last_date'))
-    so_far = ' so far' if last and str(last.year) == nl and (last.month, last.day) != (12, 31) else ''
+    so_far = ' so far' if not n.get('comparable_note') and last and str(last.year) == nl and (last.month, last.day) != (12, 31) else ''
     dots = '<b></b><b></b><b></b>' if big > 90 else ''
     note = f'<p class="nt r" style="--d:18">Counting {esc(n["comparable_note"])}</p>' if n.get('comparable_note') else ''
-    figure, unit = now, f'<p class="r" style="--d:16">messages in {esc(nl)}{so_far}</p>'
+    figure, unit = now, f'<p class="r" style="--d:16">{nb("one-on-one messages")} in {esc(nl)}{so_far}</p>'
     pace, since = _pace(S)
     if pace:
         # Usually this is also the number one, whose total was shown a moment ago: give the pace instead
         figure = pace
-        unit = f'<p class="r un" style="--d:16">messages a day on average,<br>since your first on {esc(fmt_md(since))}.</p>'
+        unit = f'<p class="r un" style="--d:16">messages a day between you two,<br>since your first on {esc(fmt_md(since))}.</p>'
         note = '' if name == (S.get('number_one') or {}).get('name') else (
             f'<p class="nt xt r" style="--d:18">{fmt_int(now)} so far.</p>')
     # The line above the name already says zero, so there is no small bubble to show then
     was = '' if before == 0 else (
         f'<div class="was"><i class="bub tl s" style="--w:{small:.1f}" aria-hidden="true"></i>'
         f'<p class="r" style="--d:5"><b class="dsp">{fmt_int(before)}</b> {plural(before, "message")} in {esc(bl)}</p></div>')
+    face = _photo(S, name)
+    if face:
+        # One big picture message with the figure as its caption; last time was a small message above it
+        txt, size = _name(name, 88, 30 if before == 0 else 22, 1)
+        if size < 13:
+            txt, size = _name(name, 88, 22 if before == 0 else 15, 2)
+        was = was and f'<div class="was"><b class="bub tl dsp">{fmt_int(before)}</b><p class="r" style="--d:5">in {esc(bl)}</p></div>'
+        fig = f'<p class="big dsp r" style="--d:14;--fs:{_fsn(figure, 77, 46 if pace else 34)}">{_cu(figure)}</p>'
+        now_html = (f'<div class="now fa tall" style="--w:112;--from:.12"><div class="bub tl b"><div class="pc">{avatar(S, name, "sq")}'
+                    f'<span class="ty" aria-hidden="true"><b></b><b></b><b></b></span></div><div class="in">{fig}{unit}{note}</div></div></div>')
     html = (
         f'<p class="kk r" style="--d:0">{esc(kick)}</p>'
         f'<h2 class="nm dsp r" data-w="89" style="--d:2;--fs:{size}">{txt}</h2>{was}'
+    )
+    html += now_html if face else (
         f'<div class="now{" whole" if whole else "" if before else " tall"}" style="--w:{big:.1f};--from:{max(small / big, .04):.3f}"><i class="bub tl b" aria-hidden="true">{dots}</i>'
         f'<div class="in"><p class="big dsp r" style="--d:14;--fs:{_fsn(figure, room, 46 if pace else 34)}">{_cu(figure)}</p>'
         f'{unit}{note}</div></div>'
     )
-    return {'html': html, 'bg': CORAL, 'ink': INK, 'accent': LIME, 'duration': 8000,
+    return {'html': html, 'bg': CORAL, 'ink': INK, 'accent': LIME, 'duration': 8000, 'cls': 'ph' if face else '',
             'label': f'{name}: {fmt_int(pace)} messages a day since {fmt_md(since)}' if pace else f'{name} went from {fmt_int(before)} to {fmt_int(now)} messages'}
 
 
@@ -439,6 +531,45 @@ def _snake(days, ongoing):
         f'<g transform="translate({hx} {hy})"><circle class="pu" r="5"/><circle class="hd" r="5"/><circle class="hc" r="1.9"/></g></svg>')
 
 
+def _thread(days, tall):
+    """The same line, ending in a picture: one dot per day, and the last day is the face. Returns
+    (svg, shape), where the shape is what the page needs to put the face and the text in place."""
+    n, best = days - 1, None
+    for cols in range(min(n, 3 if n < 13 else 4), min(n, 40) + 1):
+        rows = math.ceil(n / cols)
+        w = max((cols - 1) * 10 + 17, 37)
+        r = w * .17
+        # Rows move apart to fill the height that is left
+        gap = min(20, max(10, (tall * w - 2 * r - 11.3) / (rows - 1))) if rows > 1 else 10
+        h = (rows - 1) * gap + 2 * r + 11.3
+        off = abs(math.log(h / w / tall)) + (gap - 10) * .02
+        if best is None or off < best[0]:
+            best = (off, cols, rows, w, r, h, gap)
+    _, cols, rows, w, r, h, gap = best
+    # The first row is the short one, so that the last always ends on the right, above the face
+    short, pts = n - (rows - 1) * cols, []
+    for k in range(rows):
+        cells = list(range(cols)) if (rows - 1 - k) % 2 == 0 else list(range(cols))[::-1]
+        pts += [(x * 10, round(k * gap, 1)) for x in (cells[-short:] if k == 0 else cells)]
+    d = [f'M{pts[0][0]} 0']
+    for k in range(rows):
+        right = (rows - 1 - k) % 2 == 0
+        edge = (cols - 1) * 10 if right else 0
+        d.append(f'H{edge}')
+        if k < rows - 1:
+            turn, out = (1, 5) if right else (0, -5)
+            d.append(f'a5 5 0 0 {turn} {out} 5v{gap - 10:.1f}a5 5 0 0 {turn} {-out} 5')
+    fx, fy = edge - r - 1, (rows - 1) * gap + r + 7.8
+    d.append(f'a5 5 0 0 1 5 5V{fy - 5:.1f}a5 5 0 0 1 -5 5H{fx:.1f}')
+    step = 2.1 / days
+    dots = ''.join(f'<circle cx="{x}" cy="{y}" r="1.7" style="--t:{.5 + i * step:.2f}s"/>' for i, (x, y) in enumerate(pts))
+    svg = (f'<svg class="sn s{1 if tall < 1 else 2}" viewBox="-8.5 -3.5 {w:.1f} {h:.1f}" aria-hidden="true">'
+           f'<path class="ln" d="{" ".join(d)}" pathLength="1"/><g class="dd">{dots}</g></svg>')
+    v = '' if tall < 1 else '2'
+    shape = (f'--ar{v}:{w / h:.4f};--fx{v}:{(fx + 8.5) / w * 100:.2f}%;--fy{v}:{(fy + 3.5) / h * 100:.2f}%;--tw{v}:{(fx - r + 8.5) / w * 100 - 5:.1f}%;')
+    return svg, shape
+
+
 def card_streak(S):
     s = S.get('streak') or {}
     name, days = s.get('name'), s.get('days')
@@ -454,21 +585,26 @@ def card_streak(S):
         when = fmt_month(a) if fmt_month(a) == fmt_month(b) else f'{fmt_month(a)} to {fmt_month(b)}'
     who, size = _name(f'with {name}', 88, 13, 2)
     foot = f'<p class="fo r" style="--d:17">{esc(when)}.</p>' if when else ''
+    face = _photo(S, name)
+    line = f'<div class="sw">{_snake(days, bool(s.get("ongoing")))}</div>{foot}'
+    if face:
+        (flat, a1), (tall, a2) = _thread(days, .95), _thread(days, 1.45)
+        line = (f'<div class="sw"><div class="sx" style="{a1}{a2}">{flat}{tall}<i class="pu" aria-hidden="true"></i>'
+                f'{avatar(S, name, "hp")}{foot}</div></div>')
     html = (
         f'<div class="top"><p class="big dsp" style="--fs:{_fsn(days, 57, 50)}">{_cu(days)}</p>'
         '<p class="un dsp r" style="--d:2">days<br>in a<br>row</p></div>'
         f'<p class="wh dsp r" data-w="89" style="--d:3;--fs:{size}">{who}</p>'
-        '<p class="bo r" style="--d:4">You both texted, every single day.</p>'
-        f'<div class="sw">{_snake(days, bool(s.get("ongoing")))}</div>{foot}'
+        f'<p class="bo r" style="--d:4">{nb("Both of you, one-on-one, every day.")}</p>{line}'
     )
-    return {'html': html, 'bg': SUN, 'ink': INK, 'accent': CORAL, 'duration': 8500,
+    return {'html': html, 'bg': SUN, 'ink': INK, 'accent': CORAL, 'duration': 8500, 'cls': 'ph' if face else '',
             'label': f'{days} days in a row with {name}, both of you texting every single day'}
 
 
 def _uses(S, n):
     if (S.get('emoji') or {}).get('unit') == 'texts':
-        return f'in {count(n, "text")}'
-    return f'sent {count(n, "time")}'
+        return count(n, 'text')
+    return count(n, 'time')
 
 
 def card_summary(S):
@@ -482,40 +618,56 @@ def card_summary(S):
     title = 'iMessage' if span and S.get('mode') == 'all' else f'{label} in iMessage'.strip()
     out = [f'<header><b class="dsp" style="--fs:{6 if span else _fs(title, 82, 9)}">{esc(title)}</b>'
            + (f'<span>{esc(span)}</span>' if span else '') + '</header>']
+    groups = S.get('groups') or {}
+    group = next((g for g in (groups.get('top') or []) if g.get('name') and g.get('total')), None)
+    faces = _photo(S, *(p['name'] for p in people)) or bool(group and group.get('photo'))
     if total:
-        out.append(f'<div class="bub tr p1" style="--k:0"><b class="big dsp" style="--fs:{_fs(fmt_int(total), 66, 22)}">{fmt_int(total)}</b>'
-                   f'<span>one-on-one {plural(total, "message")}</span></div>')
+        one, many = (S.get('direct') or {}).get('total'), groups.get('total')
+        big = _fs(fmt_int(total), 46 if one and many else 66, 19 if one and many else 22)
+        if one and many:
+            out.append(f'<div class="bub tr p1 sp" style="--k:0"><div><b class="big dsp" style="--fs:{big}">{fmt_int(total)}</b><b>{plural(total, "message")}</b></div>'
+                       f'<div><span>{fmt_int(one)} one-on-one</span><span>{fmt_int(many)} in groups</span></div></div>')
+        else:
+            out.append(f'<div class="bub tr p1" style="--k:0"><b class="big dsp" style="--fs:{big}">{fmt_int(total)}</b>'
+                       f'<span>{"in group chats" if many else "one-on-one " + plural(total, "message")}</span></div>')
     if people:
         p = people[0]
-        txt, size = _name(p['name'], 70, 20, 2)
+        own = _photo(S, p['name'])
+        txt, size = _name(p['name'], 39 if own else 70, 17 if own else 20, 2)
         rest = ''.join(
-            f'<li><i>{i}</i><b>{esc(q["name"])}</b><span>{fmt_int(q["total"])}</span></li>' for i, q in enumerate(people[1:], 2))
-        out.append(f'<div class="bub tl p2" style="--k:1"><div class="one"><i class="dsp">#1</i><span>{fmt_int(p["total"])}</span><b class="dsp" style="--fs:{size}">{txt}</b></div>'
+            f'<li><i>{i}</i>{avatar(S, q["name"]) if faces else ""}<b>{esc(q["name"])}</b><span>{fmt_int(q["total"])}</span></li>' for i, q in enumerate(people[1:], 2))
+        head = f'<b class="dsp" style="--fs:{size}">{txt}</b>'
+        head = (f'<span>#1 one-on-one</span>{head}<span>{count(p["total"], "message")}</span>{avatar(S, p["name"], "sq")}' if own
+                else f'<i class="dsp">#1 one-on-one</i><span>{fmt_int(p["total"])}</span>{head}')
+        out.append(f'<div class="bub tl p2" style="--k:1"><div class="one{" wf" if own else ""}">{head}</div>'
                    + (f'<ol>{rest}</ol>' if rest else '') + '</div>')
+    if group:
+        out.append(f'<div class="bub tr p5" style="--k:2">{avatar(S, group["name"], photo=group.get("photo")) if faces else ""}'
+                   f'<div><span>Top group</span><b class="dsp">{esc(group["name"])}</b></div><span>{fmt_int(group["total"])}</span></div>')
     s, e = S.get('streak') or {}, ((S.get('emoji') or {}).get('top') or [None])[0]
     streak = s.get('name') and (s.get('days') or 0) >= 2
     if streak or e:
         row = ''
         if e and e.get('e'):
-            row += (f'<div class="em" style="--k:2"><b>{esc(e["e"])}</b>'
+            row += (f'<div class="em" style="--k:3"><b>{esc(e["e"])}</b>'
                     + (f'<span>{_uses(S, e["n"])}</span>' if e.get('n') else '') + '</div>')
         if streak:
             days = f'{fmt_int(s["days"])} days'
             # This card gets saved and shared, so it only names the streak when it belongs to the number one
             who = 'your\u00a0#1' if people and s['name'] == people[0]['name'] else 'one\u00a0person'
-            row += (f'<div class="bub tr p3" style="--k:3"><b class="dsp" style="--fs:{_fs(days, 38, 12)}">{days}</b>'
-                    f'<span>in a row, back and forth with {esc(who)}</span></div>')
+            row += (f'<div class="bub tr p3" style="--k:4"><b class="dsp" style="--fs:{_fs(days, 38, 12)}">{days}</b>'
+                    f'<span>in a row with {esc(who)}</span></div>')
         out.append(f'<div class="rw">{row}</div>')
     pe = S.get('persona') or {}
     if pe.get('title'):
         txt, size = esc(pe['title']), _fs(pe['title'], 72, 9.4)
         if size < 6:
             txt, size = _name(pe['title'], 72, 7.4, 2)
-        out.append(f'<div class="bub tl p4" style="--k:4"><span>You are</span><b class="dsp" style="--fs:{size}">{txt}</b></div>')
+        out.append(f'<div class="bub tl p4" style="--k:5"><span>You are</span><b class="dsp" style="--fs:{size}">{txt}</b></div>')
     href = S.get('report_href')
     full = f'<a class="bt" data-stop href="{esc(href)}">Full report</a>' if href else ''
     slug = ''.join(c if c.isalnum() else '-' for c in label.replace('–', '-')).strip('-') or 'story'
-    html = (f'<div class="ps">{"".join(out)}</div>'
+    html = (f'<div class="ps{" wp" if faces else ""}">{"".join(out)}</div>'
             f'<div class="bts"><button type="button" class="bt sv" data-stop data-file="imessage-wrapped-{esc(slug)}.png">Save image</button>'
             f'<button type="button" class="bt rp" data-stop>Replay</button>{full}</div>'
             '<p class="sr" role="status" aria-live="polite"></p>')
@@ -527,7 +679,10 @@ def _wrapped(fn):
     """Container units ignore padding, so the padding goes on a wrapper, never on the card."""
     def make(S):
         card = fn(S)
-        return card and {**card, 'html': f'<div class="wr">{card["html"]}</div>'}
+        if not card:
+            return None
+        cls = f'wr {card.pop("cls", "")}'.strip()
+        return {**card, 'html': f'<div class="{cls}">{card["html"]}</div>'}
     make.__name__ = fn.__name__
     return make
 
@@ -556,6 +711,11 @@ CSS = r'''
 @@ .bub.tl{border-bottom-left-radius:0}
 @@ .bub.tr{border-bottom-right-radius:0}
 @@ .bub::after{content:"";position:absolute;bottom:0;width:var(--t);height:var(--t)}
+/* A picture that fills its box; without one, the initials do */
+@@ .av.sq{width:100%;height:100%;aspect-ratio:auto;border-radius:0}
+@@ .av.sq img{object-position:50% 34%}
+@@ .ty{display:flex;align-items:center;justify-content:center;gap:4%}
+@@ .ty b{width:11%;aspect-ratio:1;border-radius:50%;background:currentColor}
 @@ .bub.tl::after{right:calc(100% - .5px);background:radial-gradient(circle at 0 0,transparent calc(var(--t) - .5px),var(--c) var(--t))}
 @@ .bub.tr::after{left:calc(100% - .5px);background:radial-gradient(circle at 100% 0,transparent calc(var(--t) - .5px),var(--c) var(--t))}
 @keyframes pp-pop{from{transform:scale(0)}}
@@ -624,6 +784,16 @@ CSS = r'''
 #c-guess .op:active{transform:scale(.95)}
 #c-guess .op:focus-visible{outline:3px solid #0E0E10;outline-offset:3px}
 @media (hover:hover){#c-guess:not(.done) .op:hover{transform:scale(1.05)}}
+/* with faces: four picture messages, the name is the caption */
+#c-guess .ph .s1{font-size:min(12cqw,6cqh)}
+#c-guess .ph .s2{font-size:min(50cqw,18.5cqh)}
+#c-guess .ph .sub{margin-top:1.2cqh}
+#c-guess .fc{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);gap:2cqh 3.4cqw;padding:0 2.4cqw;margin:1.4cqh 0 1.6cqh;min-height:0}
+#c-guess .fc .op{display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;padding:0;--rd:6cqw;letter-spacing:-.04em}
+#c-guess .fc .av{display:grid;flex:1;min-height:0;height:auto;border-radius:6cqw 6cqw 0 0}
+#c-guess .fc .av b{font-size:min(56cqh,40cqw)}
+#c-guess .fc .cp{flex:none;height:max(30px,6.4cqh);display:flex;align-items:center;padding:0 3.4cqw;line-height:.95}
+#c-guess .fc.n3 li:last-child{grid-column:1/3}
 #c-guess .hint{display:flex;align-items:center;gap:2.4cqw;font-weight:700}
 #c-guess .hint span{width:3cqw;height:3cqw;border-radius:50%;background:#0E0E10;animation:pg-bl 1.1s ease-in-out infinite}
 @keyframes pg-bl{50%{transform:scale(.45)}}
@@ -646,7 +816,10 @@ CSS = r'''
 @keyframes pg-no{0%{transform:rotate(0)}30%{transform:rotate(-6.5deg)}60%{transform:rotate(-3.2deg)}100%{transform:rotate(-4deg)}}
 #c-guess.wrong .no .s2{transform:rotate(-4deg);font-size:min(36cqw,19.4cqh);line-height:1.02}
 #c-guess.right .yes .s2{font-size:min(43cqw,24cqh)}
+#c-guess.wrong .ph .no .s2{font-size:min(30cqw,13cqh)}
+#c-guess.right .ph .yes .s2{font-size:min(36cqw,16cqh)}
 #c-guess.right .me{--c:#D4FF3A;color:#0E0E10;transform:scale(1.14)}
+#c-guess.right .fc .me{transform:scale(1.05)}
 #c-guess.wrong .me{--c:#FF5A3C;color:#0E0E10;animation:pg-shake .45s linear}
 @keyframes pg-shake{0%,100%{transform:none}20%{transform:translateX(-3cqw)}40%{transform:translateX(3cqw)}60%{transform:translateX(-2cqw)}80%{transform:translateX(1.4cqw)}}
 #c-guess.right .pops i{animation:pg-burst .95s ease-out both}
@@ -669,6 +842,19 @@ CSS = r'''
 @keyframes pn-echo{from{opacity:0;translate:0 -7cqh}}
 #c-numberone .ln{display:block;width:max-content;white-space:nowrap;font-size:calc(var(--fs)*1cqw);line-height:.86;letter-spacing:-.05em}
 #c-numberone .ln span{display:inline-block;transform-origin:50% 88%}
+/* with a photo: the picture is the poster and the name stands in front of it */
+#c-numberone .ph{padding-bottom:16cqh}
+@container (min-aspect-ratio:1/2){#c-numberone .ph .big{font-size:min(calc(var(--fs)*1cqw),20cqw)}}
+#c-numberone .pic{position:relative;flex:1;min-height:0;max-height:92cqw;margin:1.6cqh 1cqw 0;transform-origin:0 100%}
+#c-numberone .pic .av{position:absolute;inset:0;border-radius:11cqw}
+#c-numberone .pic .bk{position:absolute;inset:0;--c:#FF9BD2;--rd:11cqw;--t:7cqw;transform:rotate(3.5deg)}
+#c-numberone .pic .bk{border-radius:11cqw}
+#c-numberone .pic .bk::after{display:none}
+#c-numberone .pic .ty{position:absolute;inset:0;color:#0E0E10;visibility:hidden}
+#c-numberone .ph .nm{position:relative;isolation:isolate;transform:none;margin-top:min(-6cqw,-3.4cqh)}
+#c-numberone .ph .ln{position:relative;font-kerning:none}
+#c-numberone .ph .ln::before{content:attr(data-t);position:absolute;left:0;top:0;z-index:-1;color:#6B2BFF;-webkit-text-stroke:.13em #6B2BFF;stroke-linejoin:round}
+#c-numberone .ph .st{margin-top:1.4cqh}
 #c-numberone .st{position:relative}
 #c-numberone .st .big{padding-bottom:.1em}
 #c-numberone .st p:not(.big){text-wrap:balance}
@@ -688,7 +874,7 @@ CSS = r'''
 #c-topfive .tt{padding:0 6cqw 2.2cqh;font-size:min(17cqw,9cqh)}
 #c-topfive .tt span{display:block}
 #c-topfive .rows{flex:1;min-height:0;display:flex;flex-direction:column;gap:1.1cqh}
-#c-topfive li{position:relative;flex:1 1 0;min-height:0;display:grid;grid-template-columns:7.6cqw 1fr auto;align-items:center;padding:0 5.5cqw 0 calc(var(--at)*1cqw)}
+#c-topfive li{position:relative;flex:1 1 0;min-height:0;display:grid;grid-template-columns:7.6cqw 1fr auto;align-items:center;padding:0 calc(var(--cr)*1cqw) 0 calc(var(--at)*1cqw)}
 #c-topfive li:first-child{flex-grow:2.15;grid-template-rows:auto auto;align-content:center;row-gap:1cqh}
 #c-topfive .bar{position:absolute;left:0;top:0;bottom:0;width:calc(var(--w)*94cqw);--rd:0;border-radius:0 6cqw 0 0;--t:min(4.4cqw,3cqh);transform-origin:0 50%}
 #c-topfive .rk,#c-topfive .nm,#c-topfive .ct{position:relative}
@@ -707,6 +893,22 @@ CSS = r'''
 #c-topfive.is-active .rows{animation:pt-thud .4s calc(.62s + 4*.42s + .28s) ease-out}
 @keyframes pt-thud{0%,100%{transform:none}25%{transform:translateY(.9cqh)}60%{transform:translateY(-.4cqh)}}
 
+/* with pictures: a strip of faces, and the bars grow out of it */
+#c-topfive .sub{padding:0 6cqw 1.6cqh;margin-top:-1cqh}
+#c-topfive .ph li{display:block;padding:0}
+#c-topfive .ph .av{position:absolute;left:0;top:0;height:100%;width:19cqw}
+#c-topfive .ph li:first-child .av{width:43cqw}
+#c-topfive .ph .av:not(:has(img)){background:#0E0E10;color:var(--c)}
+#c-topfive .ph .bar{left:19cqw;width:calc(var(--w)*1cqw);border-radius:0 5cqw 0 0}
+#c-topfive .ph :is(.rk,.nm,.ct){position:absolute;top:50%;translate:0 -50%;margin:0}
+#c-topfive .ph .rk{left:calc(var(--rx)*1cqw);font-size:min(7cqw,4cqh)}
+#c-topfive .ph .nm{left:calc(var(--nx)*1cqw)}
+#c-topfive .ph .ct{right:calc(var(--cr)*1cqw)}
+#c-topfive .ph li:first-child{display:flex;flex-direction:column;justify-content:space-evenly;align-items:flex-start;flex-grow:2.3;padding:1cqh 8cqw 1cqh calc(var(--nx)*1cqw)}
+#c-topfive .ph li:first-child :is(.rk,.nm,.ct){position:relative;left:auto;right:auto;top:auto;translate:none}
+#c-topfive .ph li:first-child .ct{line-height:1.15;text-wrap:balance}
+@container (min-aspect-ratio:1/2){#c-topfive .ph .tt{font-size:13.6cqw;padding-bottom:1.6cqh}#c-topfive .ph .tt span{display:inline-block}#c-topfive .ph .sub{margin-top:0}}
+
 /* months: a column of messages, one block per reign */
 #c-months .wr{padding:var(--top) 0 0}
 #c-months .tt{padding:0 6cqw;font-size:min(15.4cqw,8cqh)}
@@ -719,6 +921,8 @@ CSS = r'''
   --rd:min(5cqw,calc(var(--rh)*.42));--t:min(3cqw,calc(var(--rh)*.34));border-top-right-radius:0;border-bottom-right-radius:0;transform-origin:0 100%}
 #c-months .run .nm{font-size:min(calc(var(--fs)*1cqw),calc(var(--n)*var(--rh)*.7/var(--l)));line-height:1}
 #c-months .lg .nm{font-size:min(calc(var(--fs)*1cqw),calc(var(--n)*var(--rh)*.5/var(--l)));line-height:1.16}
+#c-months .fa{overflow:hidden}
+#c-months .run .av{position:absolute;right:0;top:0;height:100%;width:min(34cqw,calc(var(--n)*var(--rh)*1.3))}
 #c-months small{font-size:clamp(14px,4cqw,22px);font-weight:700;line-height:1.1}
 #c-months.is-active .run{animation:pm-in .55s calc(.5s + var(--k)*.17s) var(--out) both}
 @keyframes pm-in{from{transform:translateX(92cqw)}}
@@ -744,6 +948,15 @@ CSS = r'''
 #c-newcomer .whole .in{position:relative;left:0;bottom:auto;color:#0E0E10;padding-top:1.4cqh}
 #c-newcomer .whole .big{position:absolute;left:5.5cqw;bottom:calc(100% + 4cqw);padding:0}
 #c-newcomer .in .big{color:#D4FF3A;padding-bottom:.12em;font-size:min(calc(var(--fs)*1cqw),17.5cqh)}
+/* with a photo: one big picture message, and the figure is its caption */
+#c-newcomer .fa .b{display:flex;flex-direction:column;overflow:visible}
+#c-newcomer .pc{position:relative;flex:1;min-height:0;overflow:hidden;border-radius:var(--rd) var(--rd) 0 0}
+#c-newcomer .pc .av{position:absolute;inset:0}
+#c-newcomer .pc .ty{visibility:hidden;position:absolute;inset:0;color:#FF5A3C;background:#0E0E10}
+#c-newcomer .fa .in{position:relative;left:0;bottom:auto;width:auto;flex:none;padding:2.4cqh 5cqw 8.4cqh}
+#c-newcomer .ph .was{padding-left:3cqw;margin-top:2cqh;font-size:clamp(17px,5.4cqw,30px);font-weight:800}
+#c-newcomer .ph .was b{width:auto;height:auto;flex:none;--c:#0E0E10;color:#FFF3E0;font-size:1.25em;line-height:1;padding:.4em .6em .45em;--rd:.7em;--t:.5em}
+#c-newcomer .fa.tall .big{transform:none;font-size:min(calc(var(--fs)*1cqw),17cqh)!important}
 #c-newcomer .un{font-weight:700}
 @container (max-aspect-ratio:1/2){#c-newcomer .wr{--asp:1.12}#c-newcomer .xt{display:block}#c-newcomer .in .big{font-size:min(calc(var(--fs)*1cqw),21cqh)}}
 #c-newcomer .nt{margin-top:.6cqh;font-weight:500}
@@ -774,6 +987,15 @@ CSS = r'''
 #c-streak .gh{fill:#0E0E10;opacity:.2}
 #c-streak .bo{margin-top:1.2cqh}
 #c-streak .fo{font-weight:700}
+/* with a photo: the last day of the line is the face, and the words stand beside it */
+#c-streak .ph .sw{container-type:size;display:flex;align-items:flex-end}
+#c-streak .sx{--a:var(--ar);--x:var(--fx);--y:var(--fy);--z:var(--tw);position:relative;width:min(100cqw,calc(100cqh*var(--a)));aspect-ratio:var(--a)}
+#c-streak .s2{display:none}
+#c-streak .sx :is(.hp,.pu){position:absolute;left:var(--x);top:var(--y);width:34%;translate:-50% -50%}
+#c-streak .sx .hp{box-shadow:0 0 0 .32em #0E0E10}
+#c-streak i.pu{aspect-ratio:1;border-radius:50%;background:#FF5A3C;opacity:0}
+#c-streak .sx .fo{position:absolute;left:0;bottom:0;width:var(--z);text-wrap:balance}
+@container (max-aspect-ratio:7/8){#c-streak .sx{--a:var(--ar2);--x:var(--fx2);--y:var(--fy2);--z:var(--tw2)}#c-streak .s1{display:none}#c-streak .s2{display:block}}
 #c-streak.is-active .big{animation:pg-drop .7s .1s var(--sp) both;transform-origin:0 100%}
 #c-streak.is-active .ln{animation:ps-draw 2.1s .5s linear both}
 @keyframes ps-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
@@ -805,12 +1027,30 @@ CSS = r'''
 #c-summary li{display:grid;grid-template-columns:1.2em 1fr auto;gap:0 .5em;padding:calc(var(--u)*.62) 0;align-items:baseline}
 #c-summary li b{font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #c-summary li span{font-size:inherit;font-variant-numeric:tabular-nums}
+#c-summary .sp{gap:calc(var(--u)*1.6)}
+#c-summary .sp div{display:flex;align-items:baseline;gap:calc(var(--u)*3);white-space:nowrap}
+#c-summary .ps .sp span{font-size:max(12.5px,calc(var(--u)*3.95))}
+#c-summary .sp div b:last-child{font-size:calc(var(--u)*5.6);letter-spacing:-.03em;font-weight:800}
+#c-summary .wf{grid-template-columns:minmax(0,1fr) auto;gap:calc(var(--u)*1.2) calc(var(--u)*4)}
+#c-summary .ps .wf span:not(.av){font-size:max(13px,calc(var(--u)*4.5));white-space:nowrap}
+#c-summary .wf>*{grid-column:1}
+#c-summary .ps .wf b{grid-column:1}
+#c-summary .wf .av{grid-column:2;grid-row:1/4;align-self:center;width:calc(var(--u)*25);height:calc(var(--u)*25);border-radius:calc(var(--u)*5)}
+#c-summary .wp li{grid-template-columns:1em auto 1fr auto;align-items:center;gap:0 .55em}
+#c-summary .wp li .av{width:calc(var(--u)*6.4)}
+#c-summary .p5{--c:#00C2A8;align-self:stretch;margin-left:14cqw!important;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:calc(var(--u)*2.6);padding:calc(var(--u)*2.6) calc(var(--u)*4.4)}
+#c-summary .p5:not(:has(.av)){grid-template-columns:1fr auto}
+#c-summary .p5 .av{width:calc(var(--u)*12)}
+#c-summary .p5 div{min-width:0}
+#c-summary .p5 div b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(var(--u)*6.6);line-height:1.1}
+@container (max-height:470px){#c-summary .ps .p4 span{display:none}#c-summary .ps li{padding:0}#c-summary .ps .p2{padding-top:calc(var(--u)*3);padding-bottom:calc(var(--u)*3.4);gap:calc(var(--u)*1.8)}}
 #c-summary .rw{display:flex;align-items:flex-end;justify-content:space-between;gap:4cqw}
 #c-summary .em{display:flex;flex-direction:column;align-items:center;gap:calc(var(--u)*1.4);color:#FFF3E0}
-#c-summary .em b{font-size:calc(var(--u)*19);line-height:1;font-weight:400}
-#c-summary .p3{--c:#FFC21A;padding:calc(var(--u)*3.6) calc(var(--u)*5) calc(var(--u)*3.8);gap:calc(var(--u)*1);flex:none;max-width:56cqw;margin-left:auto}
+#c-summary .em b{font-size:calc(var(--u)*16);line-height:1;font-weight:400}
+#c-summary .p3{--c:#FFC21A;padding:calc(var(--u)*3.6) calc(var(--u)*5) calc(var(--u)*3.8);gap:calc(var(--u)*1);flex:0 1 auto;margin-left:auto}
 #c-summary .p3 b{font-size:calc(var(--fs)*var(--u));white-space:nowrap}
-#c-summary .em span{text-align:center;text-wrap:balance}
+#c-summary .em span{white-space:nowrap}
+#c-summary .p3 span{text-wrap:balance}
 #c-summary .p4{--c:#FF9BD2;align-self:flex-start;padding:calc(var(--u)*3) calc(var(--u)*5.4) calc(var(--u)*3.6);gap:calc(var(--u)*.6)}
 #c-summary .p4 b{font-size:calc(var(--fs)*var(--u));white-space:nowrap}
 #c-summary .bts{display:flex;gap:2.4cqw;padding:1.4cqh 6cqw 0}
@@ -849,7 +1089,7 @@ addEventListener('resize',function(){CARDS.forEach(shrink)});
 var one=el('numberone'),pick=null;
 function fitName(){
   if(!one)return;
-  var box=one.querySelector('.nw'),nm=one.querySelector('.nm');
+  var box=one.querySelector('.nw,.ph .st'),nm=one.querySelector('.nm');
   if(!box||!box.clientWidth)return;
   var ls=nm.querySelectorAll('[data-fit]'),H=box.clientHeight,ec=one.querySelector('.ec');
   Array.prototype.forEach.call(ls,function(l){
@@ -857,6 +1097,7 @@ function fitName(){
     var over=l.offsetWidth/box.clientWidth;
     if(over>1)l.style.fontSize=(parseFloat(getComputedStyle(l).fontSize)/over*.99)+'px';
   });
+  if(!ec)return; /* under a photo the name keeps its own proportions */
   /* where the ink of a line starts and ends inside its line box */
   var ink=function(l){
     var cs=getComputedStyle(l),x=ink.x||(ink.x=document.createElement('canvas').getContext('2d'));
@@ -891,12 +1132,12 @@ if(one){
 /* guess: pick once, get told off or praised, then on to the reveal */
 var g=el('guess');
 if(g){
-  var sub=g.querySelector('.sub'),ops=g.querySelectorAll('.op');
+  var sub=g.querySelector('.sub'),ops=g.querySelectorAll('.op'),ask=sub.innerHTML;
   var reset=function(){
     g.classList.remove('done','right','wrong');
     each(g,'.me',function(b){b.classList.remove('me')});
     each(g,'.op',function(b){b.removeAttribute('aria-disabled');b.removeAttribute('aria-pressed')});
-    sub.textContent=sub.dataset.ask;
+    sub.innerHTML=ask;
   };
   Array.prototype.forEach.call(ops,function(b){
     b.addEventListener('click',function(){

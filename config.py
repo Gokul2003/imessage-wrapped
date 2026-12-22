@@ -1,26 +1,87 @@
-"""Configuration for iMessage Wrapped analysis."""
+"""Configuration for iMessage Wrapped: where things are, and the thresholds the analysis uses.
+
+Everything that depends on the machine can be overridden with an environment variable, so the tool
+can run on any Mac (or on a made-up one, in tests):
+
+    WRAPPED_DB                 path of chat.db
+    WRAPPED_ADDRESSBOOK        AddressBook database (a file, or a folder to search); the Contacts
+                               framework is not used when this is set
+    WRAPPED_OUTPUT_DIR         where reports and data files go
+    WRAPPED_TIMEZONE           zone name such as Europe/London, instead of the Mac's own
+    WRAPPED_NOW                ISO time to use as "now"
+    WRAPPED_CONTACT_OVERRIDES  path of the manual contact names file
+"""
 import os
+import re
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+
+class WrappedError(Exception):
+    """An expected problem, worded for the person running the tool: what is wrong and how to fix it."""
+
+
+def _env_path(name, default):
+    value = os.environ.get(name)
+    return Path(value).expanduser() if value else default
+
 
 # Paths
-CHAT_DB_PATH = Path.home() / "Library/Messages/chat.db"
-OUTPUT_DIR = Path(os.environ.get("WRAPPED_OUTPUT_DIR", Path(__file__).parent / "output"))
+DEFAULT_CHAT_DB_PATH = Path.home() / "Library/Messages/chat.db"
+CHAT_DB_PATH = _env_path("WRAPPED_DB", DEFAULT_CHAT_DB_PATH)
+ADDRESSBOOK_PATH = _env_path("WRAPPED_ADDRESSBOOK", None)  # None = ask the Contacts app first
+OUTPUT_DIR = _env_path("WRAPPED_OUTPUT_DIR", Path(__file__).resolve().parent / "output")
 DATA_DIR = OUTPUT_DIR / "data"
 
 # Optional manual contact fixes, applied before filtering. JSON object:
 #   {"+15551234567": "Jane Doe", "someone@example.com": "Jane Doe", "Old Card Name": "New Name"}
 # Keys are phone numbers / emails (any format) or an existing display name; values are display names.
 # Mapping a second handle to an existing name merges the two threads. Personal data: keep it out of git.
-CONTACT_OVERRIDES_PATH = Path(os.environ.get(
-    "WRAPPED_CONTACT_OVERRIDES", Path(__file__).parent / "contacts_overrides.json"))
+CONTACT_OVERRIDES_PATH = _env_path(
+    "WRAPPED_CONTACT_OVERRIDES", Path(__file__).resolve().parent / "contacts_overrides.json")
 
-# Local timezone used for hours, weekdays, dates and calendar years
-TIMEZONE = "America/New_York"
 
-# Date range. The report's real span comes from the data
-# (stats['first_date'/'last_date'/'first_year'/'last_year'/'years_covered']).
-# MIN_YEAR is an optional floor for extraction (None = keep everything).
-# For a single year, run `python main.py --year 2026` instead.
+def _is_zone(name):
+    try:
+        ZoneInfo(name)
+        return True
+    except (KeyError, ValueError, OSError):  # ZoneInfoNotFoundError is a KeyError
+        return False
+
+
+def _local_zone():
+    """This Mac's time zone name. A name, not an offset, so daylight saving is right all year."""
+    asked = os.environ.get("WRAPPED_TIMEZONE")
+    if asked:
+        if not _is_zone(asked):
+            raise SystemExit(f"WRAPPED_TIMEZONE={asked!r} is not a known time zone. "
+                             "Use a name such as Europe/London or Asia/Kolkata.")
+        return asked
+    # /etc/localtime is a link to .../zoneinfo/<name>
+    found = re.search(r'/zoneinfo[^/]*/(.+)$', os.path.realpath("/etc/localtime"))
+    return found.group(1) if found and _is_zone(found.group(1)) else "UTC"
+
+
+# Time zone used for hours, weekdays, dates and calendar years
+TIMEZONE = _local_zone()
+
+
+def now():
+    """The current time in TIMEZONE (WRAPPED_NOW overrides it)."""
+    zone = ZoneInfo(TIMEZONE)
+    asked = os.environ.get("WRAPPED_NOW")
+    if not asked:
+        return datetime.now(zone)
+    try:
+        moment = datetime.fromisoformat(asked.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise WrappedError(f"WRAPPED_NOW={asked!r} is not a date. Use a form like 2026-12-31T18:00.")
+    return moment.astimezone(zone) if moment.tzinfo else moment.replace(tzinfo=zone)
+
+
+# Optional floor for extraction (None = keep everything). For a single year, run
+# `python main.py --year 2026` instead.
 MIN_YEAR = None
 
 # Your own handles are those used as destination_caller_id/account on at least this share of all
@@ -37,19 +98,20 @@ TOP_CONTACTS_COUNT = 15
 # Minimum number of replies on each side before a response-time comparison is shown
 MIN_RESPONSES_FOR_RESPONSE_STATS = 30
 
-# Filter out these contacts (self, notifications, businesses, etc.)
-# Add your own name and any spam/business numbers
-EXCLUDED_CONTACTS = {
-    # "Your Name",  # Uncomment and add your name
-    # "12345",  # Example: short codes for 2FA
-}
+# People and groups to leave out, by the name the report would show, e.g. {"Jane Doe", "Book Club"}.
+# You, short codes and businesses are already left out.
+EXCLUDED_CONTACTS = set()
 
 # Minimum scored (text-bearing) messages for per-contact sentiment
 MIN_MESSAGES_FOR_SENTIMENT = 200
 
-# Minimum ratio of two-way messages to be included (filters out notification-only contacts)
-# If you sent 0 messages to them, or they sent 0 to you, exclude them
-MIN_TWO_WAY_RATIO = 0.05  # At least 5% of messages must be in each direction
+# A direct chat counts only when at least this share of it goes in each direction, which filters
+# out notification-only senders
+MIN_TWO_WAY_RATIO = 0.05
+# A number or email that is not in Contacts needs this many messages in each direction as well
+UNSAVED_MIN_EACH_WAY = 3
+# Numbers with this many digits or fewer are short codes (2FA, alerts), never people
+SHORT_CODE_MAX_DIGITS = 6
 
 # Boring phrases to exclude from phrase analysis
 BORING_PHRASES = {
@@ -156,6 +218,13 @@ BORING_WORDS = {
     "good", "bad", "nice", "cool", "great", "fine", "sure", "real",
 }
 
-# Ensure output directories exist
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def make_output_dirs():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+try:
+    make_output_dirs()
+except OSError:
+    pass  # main.py reports a folder that cannot be written

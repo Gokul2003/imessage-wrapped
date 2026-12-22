@@ -26,7 +26,7 @@ Personal data includes:
 - If user wants to preserve something personal, suggest local backup, NOT git
 
 ### Red flags - always ask before committing:
-- Files with user's name in filename (e.g., `*_jasmine*`, `*_personal*`)
+- Files with user's name in filename (e.g., `wrapped_<name>.html`, `*_personal*`)
 - Output/generated files from data processing scripts
 - JSON/CSV files that might contain contact lists or logs
 - HTML reports generated from personal data
@@ -41,28 +41,41 @@ Personal data includes:
 This project processes **personal iMessage data**. ALL output is sensitive.
 
 ### NEVER commit:
-- `output/` directory or anything in it
-- `wrapped_*.html` reports
-- `*_jasmine*` or `*_personal*` files
-- `contacts.json` with real contact mappings
-- `response_reminder.py` contact lists (contains phone numbers)
-- `dismissed_messages.json`
+- `output/` directory or anything in it (reports, `messages.parquet`, `contacts.json`, stats)
+- `wrapped*.html` reports, wherever they are saved
+- `*_personal*` files
+- `contacts_overrides.json` (real names and numbers)
+- Copies of `chat.db` or of the address book
+- Names added to `EXCLUDED_CONTACTS` in `config.py`
 
 ### Safe to commit:
-- Source code (`.py` files without hardcoded personal data)
-- `CLAUDE.md`, `README.md`, `requirements.txt`
-- Preview images (already approved by user)
+- Source code (`.py` files and `wrapped`, without hardcoded personal data)
+- Tests: every person, number and message in them is invented (`tests/fakemac.py`)
+- `CLAUDE.md`, `README.md`, `requirements*.txt`, `.github/`
+- Screenshots made from the invented Mac, never from a real history
 - `.gitignore`
 
 ### Pre-commit checklist for this project:
 ```
 [ ] No files in output/ being committed
-[ ] No *_jasmine* or *_personal* files
+[ ] No *_personal* files and no contacts_overrides.json
 [ ] No contacts.json with real names/numbers
 [ ] No HTML reports with real message data
 [ ] No phone numbers or contact names in code
 [ ] Checked git diff for any personal data in changes
 ```
+
+### Working on the code
+- `./wrapped` is the way in for users: it creates `venv/`, installs `requirements.txt` (plus the optional
+  `requirements-contacts.txt`) and runs `main.py`. It must keep working with the bash 3.2 of macOS.
+- Python 3.9 to 3.14, pandas 2 and 3, Intel and Apple Silicon. Packages need ready-made wheels for all of them.
+- `chat.db` and the address book are only ever opened read-only. Nothing is sent over the network.
+- Tests: `venv/bin/python -m pip install -r requirements-dev.txt`, then `venv/bin/python -m pytest`.
+  `tests/smoke.sh FOLDER` runs the launcher for real on an invented Mac. Do not test on a real history.
+- What counts as a message, and which numbers include group chats, is described in `README.md` under
+  "What is counted". Change both together.
+
+---
 
 ## When User Asks to Commit
 

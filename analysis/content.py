@@ -1,15 +1,17 @@
 """Content and language analysis."""
-import pandas as pd
-import numpy as np
+import contextlib
+import io
 import re
-from collections import Counter
+import socket
+import warnings
+from functools import lru_cache
+
 import emoji
-from nltk.sentiment.vader import SentimentIntensityAnalyzer
+import numpy as np
+import pandas as pd
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.decomposition import NMF
 from config import BORING_PHRASES, BORING_WORDS
-
-sia = SentimentIntensityAnalyzer()
 
 ATTACHMENT_CHAR = '\ufffc'
 URL_RE = re.compile(r'https?://\S+|www\.\S+', re.IGNORECASE)
@@ -110,7 +112,7 @@ def is_question(text):
 def get_question_ratio_by_year(df):
     """Get ratio of questions per year (sent messages that have text)."""
     sent = with_text(df[df['is_from_me'] == 1])
-    sent['is_question'] = sent['ctext'].apply(is_question)
+    sent['is_question'] = sent['ctext'].apply(is_question).astype(bool)
 
     yearly = sent.groupby('year').agg(
         total=('message_id', 'count'),
@@ -124,7 +126,7 @@ def get_question_ratio_by_year(df):
 def get_question_ratio_by_contact(df, min_messages=50):
     """Get ratio of questions per contact (sent messages that have text)."""
     sent = with_text(df[df['is_from_me'] == 1])
-    sent['is_question'] = sent['ctext'].apply(is_question)
+    sent['is_question'] = sent['ctext'].apply(is_question).astype(bool)
 
     by_contact = sent.groupby('contact_name').agg(
         total=('message_id', 'count'),
@@ -136,14 +138,33 @@ def get_question_ratio_by_contact(df, min_messages=50):
 
     return by_contact.sort_values('question_pct', ascending=False)
 
-def calculate_sentiment(text):
-    """Calculate VADER sentiment score."""
-    if not text:
-        return {'compound': 0, 'pos': 0, 'neu': 0, 'neg': 0}
+@lru_cache(maxsize=1)
+def _sentiment_analyzer():
+    """NLTK's VADER, or None when its word list is missing and one try to download it fails."""
     try:
-        return sia.polarity_scores(text)
-    except:
-        return {'compound': 0, 'pos': 0, 'neu': 0, 'neg': 0}
+        import nltk
+        from nltk.sentiment.vader import SentimentIntensityAnalyzer
+        try:
+            return SentimentIntensityAnalyzer()
+        except LookupError:
+            pass
+        timeout = socket.getdefaulttimeout()
+        socket.setdefaulttimeout(15)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                nltk.download('vader_lexicon', quiet=True)
+        finally:
+            socket.setdefaulttimeout(timeout)
+        return SentimentIntensityAnalyzer()
+    except Exception:  # no nltk, no network, no certificates, a damaged file: all mean "not available"
+        print("  Note: the word list for mood statistics is not available, so they are left out.")
+        return None
+
+
+def calculate_sentiment(text):
+    """VADER sentiment scores of a text, or None when there is no text or no analyzer."""
+    analyzer = _sentiment_analyzer() if text else None
+    return analyzer.polarity_scores(text) if analyzer else None
 
 def get_sentiment_by_contact(df, min_messages=50):
     """Get average sentiment scores per contact.
@@ -275,8 +296,7 @@ def get_top_phrases_by_year(df, n_phrases=20):
                     break
 
             results.extend(filtered)
-        except ValueError as e:
-            print(f"  Phrase extraction skipped for {year}: {e}")
+        except ValueError:  # too few messages for any phrase to repeat
             continue
 
     return pd.DataFrame(results, columns=['year', 'phrase', 'count'])
@@ -292,8 +312,7 @@ def get_unique_words_by_year(df, n_words=10):
     vectorizer = TfidfVectorizer(min_df=1, stop_words='english', max_features=5000)
     try:
         X = vectorizer.fit_transform(yearly_texts['clean_text'])
-    except ValueError as e:
-        print(f"  Unique-word extraction skipped: {e}")
+    except ValueError:  # nothing but stop words
         return pd.DataFrame(columns=['year', 'word', 'tfidf_score'])
     features = vectorizer.get_feature_names_out()
 
@@ -357,8 +376,7 @@ def get_topics_by_year(df, n_topics=5, n_top_words=8):
         try:
             # Use both unigrams and bigrams to capture compound topics like "machine learning"
             X, features = _fit_tfidf(year_texts, k, max_features=2000, min_df=5, max_df=0.7)
-            nmf = NMF(n_components=k, random_state=42, max_iter=500)
-            nmf.fit(X)
+            nmf = _fit_nmf(X, k)
 
             for topic_idx, topic in enumerate(nmf.components_):
                 top_word_indices = topic.argsort()[-n_top_words*3:][::-1]
@@ -391,8 +409,7 @@ def get_topics_by_year(df, n_topics=5, n_top_words=8):
                         'topic_id': topic_idx,
                         'top_words': ', '.join(top_words),
                     })
-        except ValueError as e:
-            print(f"  Topic modeling failed for {year}: {e}")
+        except ValueError:  # too few different words
             continue
 
     return pd.DataFrame(results, columns=['year', 'topic_id', 'top_words'])
@@ -416,8 +433,7 @@ def get_topics_by_contact(df, contacts=None, n_topics=3, n_top_words=5):
         k = min(n_topics, len(contact_texts) // 20)
         try:
             X, features = _fit_tfidf(contact_texts, k, max_features=500, min_df=3, max_df=0.8)
-            nmf = NMF(n_components=k, random_state=42, max_iter=500)
-            nmf.fit(X)
+            nmf = _fit_nmf(X, k)
 
             for topic_idx, topic in enumerate(nmf.components_):
                 top_word_indices = topic.argsort()[-n_top_words*3:][::-1]
@@ -444,8 +460,7 @@ def get_topics_by_contact(df, contacts=None, n_topics=3, n_top_words=5):
                         'topic_id': topic_idx,
                         'top_words': ', '.join(top_words),
                     })
-        except ValueError as e:
-            print(f"  Topic modeling failed for a contact: {e}")
+        except ValueError:  # too few different words
             continue
 
     return pd.DataFrame(results, columns=['contact_name', 'topic_id', 'top_words'])
@@ -473,34 +488,17 @@ def _fit_tfidf(texts, n_components, max_features, min_df, max_df):
     raise last_err or ValueError("no documents")
 
 
+def _fit_nmf(X, n_components):
+    """Topics as non-negative factors. Quiet: Apple's math library sets off numpy warnings about
+    results that are fine, and a fit that stops at max_iter is good enough here."""
+    with np.errstate(all='ignore'), warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        return NMF(n_components=n_components, random_state=42, max_iter=500).fit(X)
+
+
 def add_sentiment_to_df(df):
     """Add VADER sentiment columns. Messages without text (attachment-only etc.) get NaN, so
-    they don't drag averages toward neutral."""
-    texts = text_series(df).tolist()
-    compound, pos, neg = [], [], []
-    for t in texts:
-        if t:
-            sc = calculate_sentiment(t)
-            compound.append(sc['compound']); pos.append(sc['pos']); neg.append(sc['neg'])
-        else:
-            compound.append(np.nan); pos.append(np.nan); neg.append(np.nan)
-    df = df.copy()
-    df['sentiment_compound'] = compound
-    df['sentiment_pos'] = pos
-    df['sentiment_neg'] = neg
-    return df
-
-if __name__ == "__main__":
-    from extract import extract_messages
-    from contacts import get_contacts_from_macos, create_contact_mappings
-
-    df = extract_messages()
-    contacts_map = get_contacts_from_macos()
-    mappings = create_contact_mappings(df, contacts_map)
-    df['contact_name'] = df['contact_id'].astype(str).map(mappings)
-
-    print("\n=== TOP EMOJIS BY YEAR ===")
-    print(get_top_emojis_by_year(df).head(20))
-
-    print("\n=== SENTIMENT BY CONTACT ===")
-    print(get_sentiment_by_contact(df).head(10))
+    they don't drag averages toward neutral; without VADER's word list every row does."""
+    scores = [calculate_sentiment(t) or {} for t in text_series(df)]
+    return df.assign(**{f'sentiment_{k}': np.array([s.get(k, np.nan) for s in scores], dtype=float)
+                        for k in ('compound', 'pos', 'neg')})

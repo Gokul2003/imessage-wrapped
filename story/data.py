@@ -1,11 +1,17 @@
 """Data for the click-through story: turns the report's inputs into one plain, JSON-ready dict.
 
-build_story_data(report_kwargs, df=None, df_all=None) -> S
+build_story_data(report_kwargs, df=None, df_all=None, photos=True) -> S
 
 - report_kwargs: the keyword arguments of report.generate_report. Headline numbers come from its
   `stats` dict whenever they are there, so the story and the long report always agree.
-- df:     message rows in the report's scope (one year, or everything).
+- df:     message rows in the report's scope (one year, or everything), one-on-one and group.
 - df_all: message rows of every year (only the newcomer card needs it in year mode).
+- photos: False leaves every picture out; the cards then show initials.
+
+What a number covers:
+- every message: total, sent, received, days, hours, words, emoji, phrases;
+- one-on-one messages only: everything about a person. A person's share is a share of S['direct'];
+- group messages only: S['groups'].
 
 Each key is built on its own: if one fails it becomes None (the card is skipped) and a warning is
 printed. Names in S are display-ready but NOT html-escaped.
@@ -33,6 +39,9 @@ WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 
 NEWCOMER_MAX_BEFORE = 20
 NEWCOMER_MIN_NOW = 300
 NEWCOMER_RECENT_DAYS = 45
+
+GROUPS_SHOWN = 5
+PHOTO_SIZE, PHOTO_SIZE_TOP = 160, 320       # pixels; the larger one is for your number one
 
 
 # ---------------------------------------------------------------- small helpers
@@ -87,18 +96,32 @@ def _usable(d):
 
 
 def _prep(d):
-    """Slim working copy with the columns used here; date parts are filled in if missing."""
+    """Slim working copy with the columns used here. A frame without is_group is all one-on-one."""
     if not _usable(d) or not {'contact_name', 'datetime', 'is_from_me'} <= set(d.columns):
         return None
-    d = d[d['contact_name'].notna() & d['datetime'].notna()]
+    grouped = d['is_group'].astype(bool) if 'is_group' in d.columns else pd.Series(False, index=d.index)
+    # In a group, contact_name is the sender: empty for you and for people who are not in Contacts
+    keep = d['datetime'].notna() & (grouped | d['contact_name'].notna())
+    d, grouped = d[keep], grouped[keep]
     if d.empty:
         return None
     when = d['datetime']
     if not pd.api.types.is_datetime64_any_dtype(when):
         when = pd.to_datetime(when)
     local = when.dt.tz_localize(None) if when.dt.tz is not None else when
+
+    def column(name, otherwise=None):
+        return d[name].astype(object) if name in d.columns else otherwise
+
+    name = d['contact_name'].astype(object)
     out = pd.DataFrame({
-        'contact_name': d['contact_name'].astype(str),
+        'is_group': grouped,
+        'contact_name': name.where(name.notna(), None),
+        'contact_id': column('contact_id'),
+        'chat_key': column('chat_key', 'direct:' + name.fillna('').astype(str)),
+        'group_name': column('group_name'),
+        'group_named': column('group_named', False),
+        'group_members': column('group_members', 0),
         'is_from_me': d['is_from_me'].astype(int),
         'datetime': when,
         'day': local.dt.normalize(),
@@ -114,8 +137,20 @@ def _prep(d):
     return out.reset_index(drop=True)
 
 
+def _part(d, group):
+    """The one-on-one or the group rows of a prepared frame, or None when there are none."""
+    if d is None:
+        return None
+    rows = d[d['is_group'] == group]
+    return rows if len(rows) else None
+
+
 class _Ctx:
-    """Everything the builders share."""
+    """Everything the builders share.
+
+    Rows of the period: `all` (every message), `direct` (one-on-one) and `group`. Whatever is said
+    about a person must come from `direct`. Rows of every year: `ever` and `direct_ever`.
+    """
 
     def __init__(self, kw, df, df_all):
         kw = kw if isinstance(kw, dict) else {}
@@ -125,66 +160,88 @@ class _Ctx:
         self.year_mode = (mode == 'year') if mode in ('year', 'all') else bool(kw.get('year_mode'))
         self.fy = self.stats.get('focus_year') or (kw.get('focus_year') if self.year_mode else None)
 
-        every = _prep(df_all)
-        scope = every if df is df_all else _prep(df)
-        if scope is None and self.year_mode:
-            scope = _prep(kw.get('df_2025'))        # the focus year's rows, whatever the year
-            if scope is None and every is not None and self.fy:
-                scope = every[every['year'] == int(self.fy)].reset_index(drop=True)
+        ever = _prep(df_all)
+        rows = ever if df is df_all else _prep(df)
         if self.year_mode:
-            if self.fy is None and scope is not None:
-                self.fy = int(scope['year'].max())
-            if scope is not None and self.fy:
-                scope = scope[scope['year'] == int(self.fy)].reset_index(drop=True)
+            rows = ever if rows is None else rows
+            if self.fy is None and rows is not None:
+                self.fy = int(rows['year'].max())
+            if rows is not None:
+                rows = rows[rows['year'] == int(self.fy)].reset_index(drop=True)
         else:
-            scope = scope if scope is not None else every
-            every = every if every is not None else scope
-        self.df = scope if _usable(scope) else None
-        self.df_all = every if _usable(every) else None
+            rows = rows if rows is not None else ever
+            ever = ever if ever is not None else rows
+        self.all = rows if _usable(rows) else None
+        self.ever = ever if _usable(ever) else None
+        self.direct, self.group = _part(self.all, False), _part(self.all, True)
+        self.direct_ever = _part(self.ever, False)
 
-        if self.df is not None and not self.stats.get('total_messages'):
-            self.stats = {**self._own_stats(), **{k: v for k, v in self.stats.items() if v}}
+        # Without the split, the caller's totals could cover anything: count again
+        if self.all is not None and not (self.stats.get('total_messages') and self.stats.get('direct')):
+            self.stats = self._own_stats()
         st = self.stats
         self.first = _date(st.get('first_date'))
         self.last = _date(st.get('last_date'))
         self.total = st.get('total_messages') or kw.get('total_messages') or None
+        self.direct_total = (st.get('direct') or {}).get('total') or None
+        if self.all is not None and len(self.all) != self.total:
+            print(f"  Story: the message rows ({len(self.all):,}) and the totals ({self.total:,}) are not from the same run")
         # The newest message anywhere: tells a year that is still running from a finished one
         self.latest = self.last
-        if self.df_all is not None:
-            newest = self.df_all['day'].max().date()
+        if self.ever is not None:
+            newest = self.ever['day'].max().date()
             self.latest = max(self.last, newest) if self.last else newest
         self.people = self._people()
+        self.top_groups = self._top_groups()
         self._resp = None
 
     def _own_stats(self):
         """Only used when the caller gave no stats: same function the report uses."""
         from analysis.summary import build_stats
-        d = self.df.assign(date=self.df['day'].dt.date, day_of_week=self.df['day'].dt.dayofweek,
-                           text_clean=self.df['text'], message_id=np.arange(len(self.df)))
+        d = self.all.assign(date=self.all['day'].dt.date, day_of_week=self.all['day'].dt.dayofweek,
+                            text_clean=self.all['text'], message_id=np.arange(len(self.all)))
         return build_stats(d, 'year' if self.year_mode else 'all', self.fy)
 
     def _people(self):
-        """Ranked people: [{raw, name, total, sent, received, first}]."""
+        """People ranked by one-on-one messages: [{raw, name, total, sent, received, first}]."""
         tc = self.kw.get('top_contacts')
-        if _usable(tc) and {'contact_name', 'total_messages', 'sent'} <= set(tc.columns):
-            rows = [(r['contact_name'], int(r['total_messages']), int(r['sent']), r.get('first_message'))
-                    for r in tc.to_dict('records')]
-        elif self.df is not None:
-            g = self.df.groupby('contact_name').agg(
+        if self.direct is not None:
+            g = self.direct.groupby('contact_name').agg(
                 n=('is_from_me', 'size'), s=('is_from_me', 'sum'), f=('datetime', 'min'))
             rows = [(k, int(r.n), int(r.s), r.f) for k, r in g.iterrows()]
+        elif self.all is None and _usable(tc) and {'contact_name', 'total_messages', 'sent'} <= set(tc.columns):
+            rows = [(r['contact_name'], int(r['total_messages']), int(r['sent']), r.get('first_message'))
+                    for r in tc.to_dict('records')]
         else:
             return []
         rows.sort(key=lambda r: (-r[1], str(r[0])))
         return [{'raw': str(k), 'name': mask_name(k), 'total': n, 'sent': s, 'received': n - s,
                  'first': f} for k, n, s, f in rows if mask_name(k)]
 
+    def _top_groups(self):
+        """The biggest groups: [{key, name, named, total, sent, members}]. Groups that share a name stay apart."""
+        if self.group is None:
+            top = (self.stats.get('group') or {}).get('top') or [] if self.all is None else []
+            return [{'key': None, **g} for g in top[:GROUPS_SHOWN]]
+        g = self.group.groupby('chat_key').agg(
+            name=('group_name', 'first'), named=('group_named', 'first'), total=('is_from_me', 'size'),
+            sent=('is_from_me', 'sum'), members=('group_members', 'max')).reset_index()
+        g = g.sort_values(['total', 'name', 'chat_key'], ascending=[False, True, True]).head(GROUPS_SHOWN)
+        return [{'key': r['chat_key'], **{k: r[k] for k in ('name', 'named', 'total', 'sent', 'members')}}
+                for r in g.to_dict('records')]
+
+    def busiest_group(self, day):
+        """chat_key of the group that was the biggest conversation of the busiest day."""
+        rows = self.group[(self.group['day'] == pd.Timestamp(day['date'])) & (self.group['group_name'] == day['top_name'])]
+        sizes = rows['chat_key'].value_counts()
+        return min(sizes.index[sizes == day['top_count']])
+
     @property
     def replies(self):
-        """Reply events of the scope, by the report's own definition."""
+        """Reply events in one-on-one chats, by the report's own definition."""
         if self._resp is None:
             from analysis.summary import _response_events
-            self._resp = _response_events(self.df)
+            self._resp = _response_events(self.direct)
         return self._resp
 
 
@@ -207,9 +264,26 @@ def _headline(c, S):
              sent=st.get('total_sent', c.kw.get('total_sent')),
              received=st.get('total_received', c.kw.get('total_received')),
              people_count=st.get('total_contacts', c.kw.get('total_contacts')),
-             avg_per_day=st.get('avg_per_day'), active_days=st.get('active_days'),
-             # Everything in S covers one-on-one chats with saved contacts. This many more were in group chats.
-             group_msgs=(st.get('excluded') or {}).get('group_chat_msgs'))
+             avg_per_day=st.get('avg_per_day'), active_days=st.get('active_days'))
+
+
+def _direct(c):
+    d = c.stats.get('direct')
+    return {k: d.get(k) for k in ('total', 'sent', 'received', 'people')} if d else None
+
+
+def _groups(c):
+    g = c.stats.get('group') or {}
+    if not g.get('total'):
+        return None
+    top = [{'name': str(x['name']).strip(), 'named': bool(x['named']), 'total': int(x['total']), 'sent': int(x['sent']),
+            'received': int(x['total'] - x['sent']), 'members': int(x['members']),
+            'your_share': round(x['sent'] / x['total'], 3), 'photo': None} for x in c.top_groups]
+    talker = g.get('top_talker')
+    if talker and mask_name(talker.get('name')):
+        talker = {'name': mask_name(talker['name']), 'count': talker['count'], 'chats': talker['chats'], 'photo': None}
+    return {'total': g['total'], 'sent': g['sent'], 'received': g['received'], 'count': g['chats'],
+            'your_share': round(g['sent'] / g['total'], 3), 'top': top, 'top_talker': talker or None}
 
 
 def _words(c):
@@ -222,10 +296,10 @@ def _novels(c):
 
 
 def _top_people(c):
-    if not c.people or not c.total:
+    if not c.people or not c.direct_total:
         return None
     return [{'name': p['name'], 'total': p['total'], 'sent': p['sent'], 'received': p['received'],
-             'share': round(p['total'] / c.total, 3)} for p in c.people[:5]]
+             'share': round(p['total'] / c.direct_total, 3)} for p in c.people[:5]]
 
 
 def _guess(c):
@@ -248,10 +322,10 @@ def _guess(c):
 # ---------------------------------------------------------------- months / years
 
 def _leaders(c):
-    """[(label, raw leader, leader count, total or None)] per month or per year."""
+    """[(label, raw leader, leader count, one-on-one total or None)] per month or per year."""
     unit = 'month' if c.year_mode else 'year'
-    if c.df is not None:
-        n = c.df.groupby([unit, 'contact_name']).size().reset_index(name='n')
+    if c.direct is not None:
+        n = c.direct.groupby([unit, 'contact_name']).size().reset_index(name='n')
         n = n.sort_values([unit, 'n', 'contact_name'], ascending=[True, False, True])
         totals = n.groupby(unit)['n'].sum()
         rows = [(int(r[unit]), str(r['contact_name']), int(r['n']), int(totals[r[unit]]))
@@ -282,10 +356,10 @@ def _periods(c):
 
 
 def _number_one(c):
-    if not c.people or not c.total:
+    if not c.people or not c.direct_total:
         return None
     p, rows, days = c.people[0], _leaders(c), c.stats.get('days_in_range')
-    return {'name': p['name'], 'total': p['total'], 'share': round(p['total'] / c.total, 3),
+    return {'name': p['name'], 'total': p['total'], 'share': round(p['total'] / c.direct_total, 3),
             'per_day': round(p['total'] / days, 1) if days else None,
             'periods_at_top': sum(r[1] == p['raw'] for r in rows) if rows else None,
             'periods_total': len(rows) or None,
@@ -302,7 +376,7 @@ def _newcomer(c):
     almost nothing in any earlier year (an old friend coming back is not new), and must still have
     been in touch recently. None if nobody clearly fits.
     """
-    d, last = c.df_all, c.last
+    d, last = c.direct_ever, c.last
     if d is None or last is None:
         return None
     now_y = int(c.fy) if c.year_mode else last.year
@@ -312,7 +386,7 @@ def _newcomer(c):
         return None                     # history starts too late to say who is new
     md = d['month'] * 100 + d['day'].dt.day
     upto = last.month * 100 + last.day
-    this_year = c.df if c.year_mode and c.df is not None else d[d['year'] == now_y]
+    this_year = d[d['year'] == now_y]
     now = this_year.groupby('contact_name').agg(
         n=('is_from_me', 'size'), first=('day', 'min'), last=('day', 'max'))
     before = d[(d['year'] == prev_y) & (md <= upto)].groupby('contact_name').size()
@@ -357,8 +431,13 @@ def _busiest_day(c):
     if not d or not b.get('count'):
         return None
     avg = c.stats.get('avg_per_day')
+    group = b.get('top_kind') == 'group'
     return {'date': d.isoformat(), 'weekday': WEEKDAYS[d.weekday()], 'count': int(b['count']),
-            'top_name': mask_name(b.get('top_contact')), 'top_count': b.get('top_contact_count'),
+            'direct_count': b.get('direct_count'), 'group_count': b.get('group_count'),
+            # The biggest conversation of that day: one person or one group
+            'top_kind': 'group' if group else 'person',
+            'top_name': b.get('top_contact') if group else mask_name(b.get('top_contact')),
+            'top_count': b.get('top_contact_count'), 'top_photo': None,
             'times_average': round(b['count'] / avg, 1) if avg else None,
             'per_waking_minute': round(b['count'] / WAKING_MINUTES, 1)}
 
@@ -368,8 +447,8 @@ def _busiest_day(c):
 def _clock(c):
     st = c.stats
     hours = late = None
-    if c.df is not None:
-        hours = np.bincount(c.df['hour'], minlength=24).tolist()
+    if c.all is not None:
+        hours = np.bincount(c.all['hour'], minlength=24).tolist()
         late = sum(hours[:4])
     peak = st.get('most_active_hour')
     if peak is None and hours is None:
@@ -389,7 +468,7 @@ def _reply(c):
     sec = {1: None if you is None else you * 60, 0: None if them is None else them * 60}
     out = {'you_sec': None, 'them_sec': None, 'you_n': counts.get('you'), 'them_n': counts.get('them'),
            'fastest': None}
-    if c.df is not None:
+    if c.direct is not None:
         r = c.replies
         # The report's stats hold rounded minutes. Same median from the rows, to the second,
         # as long as the two agree.
@@ -414,11 +493,11 @@ _EMOJI_HINT = '[\u00a9\u00ae\u203c\u2049\u20e3\u2100-\u2bff\u3030\u303d\u3297\u3
 def _emoji(c):
     """Your emoji, ranked by the number of sent texts they are in: one text with 200 of the same
     emoji is a joke, not a habit. `total` counts every single emoji."""
-    if c.df is None:
+    if c.all is None:
         return None
     from collections import Counter
     from analysis.content import extract_emojis
-    text = c.df.loc[c.df['is_from_me'] == 1, 'text']
+    text = c.all.loc[c.all['is_from_me'] == 1, 'text']
     uses, texts = Counter(), Counter()
     for t in text[text.str.contains(_EMOJI_HINT, regex=True)]:
         found = extract_emojis(t)
@@ -435,7 +514,7 @@ def _emoji(c):
 #
 # Phrases are picked by rule, never by a hand-made list of this user's sayings. A phrase must be
 # yours (you use it more than the people who text you), set (its rarest word mostly appears in it),
-# spread over several people and days, and made of plain English or common text-speak. Any word that
+# spread over several chats and days, and made of plain English or common text-speak. Any word that
 # is in a contact's name, is written with a capital mid-sentence, or is not in the dictionary is
 # treated as a possible name or place and rules the phrase out. So do the private topics below.
 
@@ -655,19 +734,20 @@ def _phrase_ok(words, names, plain, proper_nouns):
 
 def _phrase_candidates(c):
     """Scored phrases, best first."""
-    d = c.df
+    d = c.all
     mine = d[d['is_from_me'] == 1]
     n_me, n_them = len(mine), len(d) - len(mine)
     if n_me < 200:
         return []
     names = set()
-    everyone = c.df if c.df_all is None else c.df_all
-    for source in (everyone['contact_name'].unique(), [p['raw'] for p in c.people]):
-        for n in source:
+    everyone = c.all if c.ever is None else c.ever
+    for column in ('contact_name', 'group_name'):
+        for n in everyone[column].dropna().unique():
             names.update(re.findall(r'[^\W\d_]{2,}', str(n).lower()))
     names -= _PLAIN
     plain, proper_nouns = _english()
-    people, days, years = (mine[k].to_numpy() for k in ('contact_name', 'day', 'year'))
+    chats = mine['chat_key'].where(mine['is_group'], mine['contact_name']).to_numpy()   # each person, each group
+    days, years = mine['day'].to_numpy(), mine['year'].to_numpy()
     month = years * 12 + mine['month'].to_numpy()
     n_months = len(np.unique(month))
     many_years = len(np.unique(years)) >= 4
@@ -680,7 +760,7 @@ def _phrase_candidates(c):
         # How much more often you say it than the people texting you do (log odds over its error)
         z = ((math.log((a + .5) / n_me) - math.log((b + .5) / max(n_them, 1)))
              / math.sqrt(1 / (a + .5) + 1 / (b + .5)))
-        who = pd.Series(people[r['texts']]).value_counts()
+        who = pd.Series(chats[r['texts']]).value_counts()
         if (z < 1.5 or len(who) < 5 or who.iloc[0] > 0.7 * a or len(np.unique(days[r['texts']])) < 6
                 or (many_years and len(np.unique(years[r['texts']])) < 3)):
             continue
@@ -707,7 +787,7 @@ def _stem(w):
 
 def _phrases(c):
     """Up to five of your sayings, most used first. n = number of sent texts containing it."""
-    if c.df is None:
+    if c.all is None:
         return None
     picked, used, echoes = [], set(), 0
     for p in _phrase_candidates(c):
@@ -727,26 +807,34 @@ def _phrases(c):
 
 # ---------------------------------------------------------------- persona
 #
-# Eight habits, each scored 0 to 1 by how far it runs from a fixed yardstick (score 0) towards an
-# "all in" value (score 1); `log` spaces the steps by ratio. The highest score names the persona,
-# ties go to the earlier row. Two habits are common in any two-way chat history, so they count half.
-# The yardsticks are our own round numbers, not averages of other people. Reply speed is the one
-# exception: gaps inside a live chat are short for everybody, so it is measured against the people
-# in the same chats, and only counts when you are the quicker side.
+# Habits scored 0 to 1 by how far each runs from a fixed yardstick (score 0) towards an "all in" value
+# (score 1); `log` spaces the steps by ratio. The highest score names the persona, ties go to the
+# earlier row. Two habits are common in any busy history, so they weigh less. The yardsticks are our
+# own round numbers, not averages of other people. Reply speed is the one exception: gaps inside a live
+# chat are short for everybody, so it is measured against the people in the same chats, and only
+# counts when you are the quicker side.
+#
+# A persona is about you, so nothing here depends on what others write in a group: the habits look
+# at texts you sent (one-on-one and group), or at one-on-one chats. `scope` says which.
 
+_SENT, _DIRECT = 'the texts you sent, group chats included', 'your one-on-one chats'
 _YARDSTICKS = [
-    # id, what the rule calls it, yardstick, all in, log scale, weight
-    ('rapid', 'reply speed', 1, 3, True, 1.0),                      # times quicker than the replies you get
-    ('nightowl', 'late-night share', 0.10, 0.40, False, 1.0),       # share sent from 12 to 4 AM
-    ('butterfly', 'people per day', 4, 12, True, 1.0),              # two-way chats on an average day
-    ('onechat', 'share with one person', 0.25, 0.75, False, 1.0),
-    ('novelist', 'text length', 10, 30, True, 1.0),                 # words per text
-    ('brief', 'short texts', 5, 2, True, 1.0),                   # words per text, fewer is stronger
-    ('emoji', 'emoji use', 10, 100, True, 1.0),                     # emoji per 100 texts
-    ('regular', 'days with a text', 0.90, 1.0, False, 0.5),
-    ('even', 'balance', 0.05, 0.0, False, 0.5),                     # distance from a 50/50 split
+    # id, what the rule calls it, scope, yardstick, all in, log scale, weight
+    ('rapid', 'reply speed', _DIRECT, 1, 3, True, 1.0),                     # times quicker than the replies you get
+    ('nightowl', 'late-night share', _SENT, 0.10, 0.40, False, 1.0),        # sent from 12 to 4 AM
+    ('group', 'group chat share', _SENT, 0.30, 0.80, False, 1.0),           # sent to groups
+    ('butterfly', 'people per day', _DIRECT, 4, 12, True, 1.0),             # two-way chats on an average day
+    ('onechat', 'share with one person', _DIRECT, 0.20, 0.60, False, 1.0),
+    ('novelist', 'text length', _SENT, 10, 30, True, 1.0),                  # words per text
+    ('brief', 'short texts', _SENT, 5, 2, True, 1.0),                       # words per text, fewer is stronger
+    ('emoji', 'emoji use', _SENT, 10, 100, True, 1.0),                      # emoji per 100 texts
+    ('regular', 'days you texted', _SENT, 0.90, 1.0, False, 0.4),
+    ('even', 'balance', _DIRECT, 0.05, 0.0, False, 0.4),                    # distance from a 50/50 split
 ]
 _ALL_ROUNDER_BELOW = 0.15
+_PERSONA_MIN = 200              # messages; also the least one-on-one messages for the habits about people
+_PERSONA_MIN_TEXTS = 50         # texts you sent, for the habits about your texts
+_DOMINATED = 1 / 3              # with this much of the one-on-one messages in one chat, "social" is the wrong word
 
 
 def _secs(s):
@@ -759,6 +847,8 @@ def _secs(s):
 
 def _pct(x):
     p = 100 * x
+    if 99.5 <= p < 100:
+        return f"{min(p, 99.9):.1f}%"           # never say 100% when it is not all of them
     return f"{p:.0f}%" if p >= 10 else f"{p:.1f}%"
 
 
@@ -773,7 +863,7 @@ def _longest_run(days):
 
 def _persona_scores(v):
     scores = {}
-    for key, _, start, full, log, weight in _YARDSTICKS:
+    for key, _, _, start, full, log, weight in _YARDSTICKS:
         x = v.get(key)
         if x is None:
             continue
@@ -783,33 +873,51 @@ def _persona_scores(v):
     return scores
 
 
-def _persona(c, S):
-    """One of nine texting types, with evidence that only restates numbers from the data."""
-    top, clock, reply, emoji = S.get('number_one'), S.get('clock') or {}, S.get('reply') or {}, S.get('emoji')
-    total, sent, days, active = S.get('total'), S.get('sent'), S.get('days_in_range'), S.get('active_days')
-    if not total or not sent or total < 200:
+def _outweighs(people):
+    """'More than your next 4 people combined', or None when it is not even the next two."""
+    rest, k = 0, 0
+    for p in people[1:]:
+        rest += p['total']
+        if rest >= people[0]['total']:
+            break
+        k += 1
+    if k < 2:
         return None
-    v = {'even': abs(sent / total - 0.5), 'nightowl': clock.get('late_night_share')}
-    you_sec, them_sec = reply.get('you_sec'), reply.get('them_sec')
-    if you_sec and them_sec and you_sec <= 120:
-        v['rapid'] = them_sec / you_sec
-    if top:
-        v['onechat'] = top['total'] / total
-    if days and active and days >= 14:
-        v['regular'] = active / days
-    texts = record = run = None
-    if c.df is not None:
-        run = _longest_run(c.df['day'].to_numpy())
-        if days:
-            sides = c.df.groupby(['day', 'contact_name'])['is_from_me'].agg(['min', 'max'])
+    return 'More than everyone else combined' if k == len(people) - 1 else f"More than your next {k:,} people combined"
+
+
+def _persona(c, S):
+    """One of eleven texting types, with evidence that only restates numbers from the data."""
+    total, days = S.get('total'), S.get('days_in_range')
+    if not total or total < _PERSONA_MIN or c.all is None:
+        return None
+    mine = c.all[c.all['is_from_me'] == 1]
+    sent, texts = len(mine), int((mine['text'] != '').sum())
+    direct, groups = S.get('direct') or {}, S.get('groups') or {}
+    top, reply, emoji = S.get('number_one'), S.get('reply') or {}, S.get('emoji')
+    v, late, wrote_days, record = {}, int((mine['hour'] < 4).sum()), 0, None
+
+    if sent >= _PERSONA_MIN_TEXTS:
+        v['nightowl'] = late / sent
+        v['group'] = int(mine['is_group'].sum()) / sent
+        if days and days >= 14:
+            wrote_days = int(mine['day'].nunique())
+            v['regular'] = wrote_days / days
+    if texts >= _PERSONA_MIN_TEXTS and S.get('words_sent') is not None:
+        v['novelist'] = v['brief'] = S['words_sent'] / texts
+        v['emoji'] = 100 * (emoji['total'] if emoji else 0) / texts
+    if (direct.get('total') or 0) >= _PERSONA_MIN and c.direct is not None and top:
+        share = top['total'] / direct['total']
+        v['onechat'] = share
+        v['even'] = abs(direct['sent'] / direct['total'] - 0.5)
+        you_sec, them_sec = reply.get('you_sec'), reply.get('them_sec')
+        if you_sec and them_sec and you_sec <= 120:
+            v['rapid'] = them_sec / you_sec
+        if days and share < _DOMINATED:
+            sides = c.direct.groupby(['day', 'contact_name'])['is_from_me'].agg(['min', 'max'])
             two_way = sides['min'] != sides['max']
             v['butterfly'] = float(two_way.sum() / days)
             record = int(two_way.groupby(level='day').sum().max())
-        texts = int(((c.df['is_from_me'] == 1) & (c.df['text'] != '')).sum())
-    if texts:
-        if S.get('words_sent'):
-            v['novelist'] = v['brief'] = S['words_sent'] / texts
-        v['emoji'] = 100 * (emoji['total'] if emoji else 0) / texts
 
     scores = _persona_scores(v)
     if not scores:
@@ -818,96 +926,181 @@ def _persona(c, S):
     if scores[pick] < _ALL_ROUNDER_BELOW:
         pick = 'allrounder'
 
-    per_day = f"{S['avg_per_day']:,.0f} messages a day" if S.get('avg_per_day') else None
-    counted = f"Messages on {active:,} of {count(days, 'day')}" if active and days else None
-    people = count(S['people_count'], 'person', 'people') if S.get('people_count') else None
+    people = count(direct['people'], 'person', 'people') + ' one-on-one' if direct.get('people') else None
     words = count(S['words_sent'], 'word') + ' sent' if S.get('words_sent') else None
+    counted = f"You texted on {wrote_days:,} of {count(days, 'day')}" if wrote_days else None
+    all_sent = count(sent, 'message') + ' sent' + (' (groups included)' if groups else '')
 
     if pick == 'rapid':
-        s, quick = you_sec, None
-        half = 'Your typical reply takes'
-        if c.df is not None:
-            gap = c.replies.loc[c.replies['is_from_me'] == 1, 'minutes'] * 60
-            half = 'Half your replies land within' if (gap <= s + 1e-6).mean() >= 0.5 else half
-            quick = f"{_pct((gap <= 60 + 1e-6).mean())} of replies within a minute"
-        out = ('The Rapid Replier', f"{half} {f'{s} seconds' if 1 < s < 60 else _secs(s)}.",
-               [f"{_secs(s)} typical reply", quick, count(reply['you_n'], 'reply', 'replies') + ' counted' if reply.get('you_n') else None,
-                per_day], None, None)
+        gap = c.replies.loc[c.replies['is_from_me'] == 1, 'minutes'] * 60
+        half = 'Half your replies land within' if (gap <= you_sec + 1e-6).mean() >= 0.5 else 'Your typical reply takes'
+        out = ('The Rapid Replier', f"{half} {f'{you_sec} seconds' if 1 < you_sec < 60 else _secs(you_sec)}.",
+               [f"{_secs(you_sec)} typical reply", f"{_pct((gap <= 60 + 1e-6).mean())} of replies within a minute",
+                count(len(gap), 'one-on-one reply', 'one-on-one replies') + ' counted'], None, None)
     elif pick == 'nightowl':
-        n = clock.get('late_night_count')
-        out = ('The Night Owl', 'Midnight to 4 AM is prime time in your chats.',
-               [count(n, 'message') + ' from midnight to 4 AM' if n else None,
-                f"{_pct(v['nightowl'])} of your one-on-one messages", per_day, counted], _pct(v['nightowl']), '10%')
+        out = ('The Night Owl', f"{_pct(v['nightowl'])} of the texts you send go out between midnight and 4 AM.",
+               [count(late, 'message') + ' sent from midnight to 4 AM', all_sent, counted], _pct(v['nightowl']), '10%')
+    elif pick == 'group':
+        n, wrote = int(mine['is_group'].sum()), int(mine.loc[mine['is_group'], 'chat_key'].nunique())
+        out = ('The Group Chatter', f"{_pct(v['group'])} of the texts you send go to group chats.",
+               [count(n, 'message') + ' sent to groups', f"You wrote in {wrote:,} of {count(groups['count'], 'group')}",
+                f"{_pct(n / groups['total'])} of the messages there are yours"], _pct(v['group']), '30%')
     elif pick == 'butterfly':
         out = ('The Social Butterfly',
-               f"On an average day you go back and forth with about {_round(v['butterfly'])} different people.",
-               [f"{v['butterfly']:.1f}, to be exact", f"Your record: {record:,} in one day" if record else None,
-                people and people + ' in total', counted],
+               f"On an average day you go back and forth one-on-one with about {_round(v['butterfly'])} different people.",
+               [f"{v['butterfly']:.1f}, to be exact", f"Your record: {record:,} in one day", people],
                f"{v['butterfly']:.1f}", '4')
     elif pick == 'onechat':
         out = ('The One-Chat Wonder', f"{_pct(v['onechat'])} of your one-on-one messages are in a single chat.",
                [count(top['total'], 'message') + ' in your top chat',
+                _outweighs(c.people),
                 f"Top chat in {top['periods_at_top']} of {top['periods_total']} {top['period_word']}"
-                if top.get('periods_at_top') else None, people], _pct(v['onechat']), '25%')
+                if top.get('periods_at_top') and (top.get('periods_total') or 0) > 1 else None, people],
+               _pct(v['onechat']), '20%')
     elif pick in ('novelist', 'brief'):
         w = f"{v['novelist']:.1f} words"
         out = (('The Novelist', 'You text in paragraphs.') if pick == 'novelist'
                else ('The Short and Sweet', 'Few words. Message delivered.')) + (
-               [f"{w} per text", words, count(texts, 'text') + ' with words', per_day], w,
+               [f"{w} per text you send", words, count(texts, 'text') + ' with words'], w,
                '10 words' if pick == 'novelist' else '5 words')
     elif pick == 'emoji':
         r = f"{v['emoji']:.0f} per 100 texts"
         out = ('The Emoji Artist', 'Why type it when there is a tiny picture?',
-               [f"{v['emoji']:.0f} emoji per 100 texts", f"{emoji['total']:,} emoji sent",
-                f"{emoji['distinct']:,} different ones" if emoji['distinct'] > 1 else None, per_day], r, '10 per 100 texts')
+               [f"{v['emoji']:.0f} emoji per 100 texts you send", f"{emoji['total']:,} emoji sent",
+                f"{emoji['distinct']:,} different ones" if emoji['distinct'] > 1 else None], r, '10 per 100 texts')
     elif pick == 'regular':
-        out = ('The Daily Regular', 'A quiet day is hard to find in your chats.' if active < days
-               else 'Not one quiet day in your chats.',
-               [counted, f"Longest run: {run:,} days straight" if run and run >= 7 and active < days else None,
-                people and people + ' in total', words], _pct(v['regular']), '90%')
+        run = _longest_run(mine['day'].to_numpy())
+        out = ('The Daily Regular', 'A day without a text from you is hard to find.' if wrote_days < days
+               else 'Not one day without a text from you.',
+               [counted, f"Longest run: {run:,} days straight" if 7 <= run < days else None, all_sent, words],
+               _pct(v['regular']), '90%')
     elif pick == 'even':
-        out = ('The Even Exchange', 'You give about as many texts as you get.',
-               [f"{sent:,} sent", f"{S['received']:,} received", f"{_pct(sent / total)} of messages are yours", per_day],
-               f"{_pct(sent / total)} sent", '50%, give or take 5 points')
+        mine_pct = _pct(direct['sent'] / direct['total'])
+        out = ('The Even Exchange', 'One-on-one, you give about as many texts as you get.',
+               [f"{direct['sent']:,} sent", f"{direct['received']:,} received", f"{mine_pct} of one-on-one messages are yours"],
+               f"{mine_pct} sent", '50%, give or take 5 points')
     else:
         out = ('The All-Rounder', 'A bit of everything, and no single habit takes over.',
-               [people, words, counted, per_day], None, None)
+               [people, words, counted], None, None)
 
     title, line, evidence, yours, yardstick = out
+    name, scope = next((y[1:3] for y in _YARDSTICKS if y[0] == pick), (None, None))
     if pick == 'rapid':
         rule = ('We measured your habits against fixed yardsticks. Reply speed went furthest: '
                 f"{_secs(you_sec)}, against {_secs(them_sec)} for the replies you get.")
     elif yours is None:
         rule = 'We measured your habits against fixed yardsticks and none stood far out.'
     else:
-        name = next(y[1] for y in _YARDSTICKS if y[0] == pick)
         rule = (f"We measured your habits against fixed yardsticks. Yours went furthest on {name}: "
                 f"{yours}, where our yardstick is {yardstick}.")
+    if scope:
+        rule += f" This looks at {scope}."
     return {'id': pick, 'title': title, 'line': line, 'evidence': [e for e in evidence if e][:3],
-            'rule': rule + " It's a playful label, not a test."}
+            'rule': rule + " It's a playful label, not a test.", 'scope': scope}
+
+
+# ---------------------------------------------------------------- faces
+#
+# People are looked up in Contacts by the numbers and emails they write from, never by name alone.
+
+def _names_shown(S):
+    """Everyone on any card, your number one first."""
+    names = [p['name'] for p in S.get('top_people') or []] + list((S.get('guess') or {}).get('options') or [])
+    names += [p['name'] for p in (S.get('periods') or {}).get('items') or []]
+    names += [(S.get(k) or {}).get('name') for k in ('number_one', 'newcomer', 'streak')]
+    names.append(((S.get('reply') or {}).get('fastest') or {}).get('name'))
+    names.append(((S.get('groups') or {}).get('top_talker') or {}).get('name'))
+    day = S.get('busiest_day') or {}
+    names.append(day.get('top_name') if day.get('top_kind') == 'person' else None)
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def _handles(c, S, names):
+    """{display name: numbers and emails, most used first}, from the one-on-one chats. The top talker
+    may never have written to you alone, so what they use in groups counts for them too."""
+    rows = [d for d in (c.direct_ever, c.direct) if d is not None][:1]
+    talker = ((S.get('groups') or {}).get('top_talker') or {}).get('name')
+    if talker and c.group is not None:
+        rows.append(c.group[(c.group['contact_name'] == talker) & (c.group['is_from_me'] == 0)])
+    out = {}
+    for d in rows:
+        used = d.loc[d['contact_id'].notna(), ['contact_name', 'contact_id']].value_counts()
+        for (raw, handle), _ in used.items():
+            name = mask_name(raw)
+            if name in names and not name.startswith('Unsaved'):
+                out.setdefault(name, {})[str(handle)] = str(raw)
+    # Two people shown under one label must not get each other's face
+    return {name: list(h) for name, h in out.items() if len(set(h.values())) == 1}
+
+
+def _add_faces(c, S, wanted):
+    """S['photos'], S['my_photo'], the photos of groups, and S['initials'] for everybody."""
+    from photos import initials
+    names, groups, day = _names_shown(S), S.get('groups') or {}, S.get('busiest_day') or {}
+    shown = names + [g['name'] for g in groups.get('top') or []] + [day.get('top_name')]
+    S['initials'] = {n: initials(n) for n in dict.fromkeys(shown) if n}
+    if not wanted:
+        return
+    import config
+    from photos import group_chat_rowids, load_group_photos, load_my_photo, load_photos
+    try:
+        handles = _handles(c, S, names)
+        first = (S.get('number_one') or {}).get('name')
+        S['photos'] = load_photos(handles, {n: PHOTO_SIZE_TOP if n == first else PHOTO_SIZE for n in handles})
+        S['my_photo'] = load_my_photo(PHOTO_SIZE)
+    except Exception as e:
+        _warn('photos', e)
+    if groups.get('top_talker'):
+        groups['top_talker']['photo'] = S['photos'].get(groups['top_talker']['name'])
+    if day.get('top_kind') == 'person':
+        day['top_photo'] = S['photos'].get(day.get('top_name'))
+    try:
+        keys = [g['key'] for g in c.top_groups if g['key']]
+        if day.get('top_kind') == 'group':
+            keys.append(c.busiest_group(day))
+        found = load_group_photos(group_chat_rowids(keys, config.CHAT_DB_PATH), PHOTO_SIZE, config.CHAT_DB_PATH)
+        for g, shown_group in zip(c.top_groups, groups.get('top') or []):
+            shown_group['photo'] = found.get(g['key'])
+        if day.get('top_kind') == 'group':
+            day['top_photo'] = found.get(keys[-1])
+    except Exception as e:
+        _warn('group photos', e)
+
+
+def without_photos(S):
+    """A copy of S with every picture taken out, so that none can end up in the page."""
+    S = json.loads(json.dumps(S))
+    S.update(photos={}, my_photo=None)
+    groups = S.get('groups') or {}
+    for holder in (groups.get('top') or []) + [groups.get('top_talker')]:
+        if holder:
+            holder['photo'] = None
+    if S.get('busiest_day'):
+        S['busiest_day']['top_photo'] = None
+    return S
 
 
 # ---------------------------------------------------------------- entry point
 
 _BUILDERS = [
-    ('words_sent', _words), ('novels', _novels), ('top_people', _top_people), ('guess', _guess),
-    ('number_one', _number_one), ('periods', _periods), ('newcomer', _newcomer), ('streak', _streak),
-    ('busiest_day', _busiest_day), ('clock', _clock), ('reply', _reply), ('emoji', _emoji),
-    ('phrases', _phrases),
+    ('direct', _direct), ('groups', _groups), ('words_sent', _words), ('novels', _novels),
+    ('top_people', _top_people), ('guess', _guess), ('number_one', _number_one), ('periods', _periods),
+    ('newcomer', _newcomer), ('streak', _streak), ('busiest_day', _busiest_day), ('clock', _clock),
+    ('reply', _reply), ('emoji', _emoji), ('phrases', _phrases),
 ]
 _HEAD_KEYS = ('mode', 'year', 'period_label', 'through', 'partial', 'first_date', 'last_date', 'days_in_range',
-              'total', 'sent', 'received', 'people_count', 'avg_per_day', 'active_days', 'group_msgs')
+              'total', 'sent', 'received', 'people_count', 'avg_per_day', 'active_days')
 
 
 def _warn(key, err):
     print(f"  Story: skipped '{key}' ({type(err).__name__}: {err})")
 
 
-def build_story_data(report_kwargs, df=None, df_all=None):
+def build_story_data(report_kwargs, df=None, df_all=None, photos=True):
     """The S dict for the story cards. Never raises; anything unavailable is None."""
     S = dict.fromkeys(_HEAD_KEYS)
     S.update(dict.fromkeys(k for k, _ in _BUILDERS))
-    S['persona'] = None
+    S.update(persona=None, photos={}, initials={}, my_photo=None)
     try:
         c = _Ctx(report_kwargs, df, df_all)
     except Exception as e:
@@ -922,10 +1115,11 @@ def build_story_data(report_kwargs, df=None, df_all=None):
             S[key] = fn(c)
         except Exception as e:
             _warn(key, e)
-    try:
-        S['persona'] = _persona(c, S)
-    except Exception as e:
-        _warn('persona', e)
+    for key, fn in (('persona', lambda: S.update(persona=_persona(c, S))), ('photos', lambda: _add_faces(c, S, photos))):
+        try:
+            fn()
+        except Exception as e:
+            _warn(key, e)
     S = _plain(S)
     json.dumps(S, allow_nan=False)
     return S

@@ -1,0 +1,3 @@
+# For running the tests.
+-r requirements.txt
+pytest>=7.4
