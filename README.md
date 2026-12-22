@@ -59,9 +59,9 @@ python -c "import nltk; nltk.download('punkt'); nltk.download('stopwords'); nltk
 Edit `config.py` to customize:
 
 ```python
-# Date range to analyze
-START_YEAR = 2017
-END_YEAR = 2026
+# Optional floor for extraction (None = keep everything).
+# The report's date range comes from your data; for one year run `python main.py --year 2026`.
+MIN_YEAR = None
 
 # Contacts to exclude (yourself, businesses, etc.)
 EXCLUDED_CONTACTS = {
@@ -118,5 +118,8 @@ Content analysis (sentiment, topics) can take a few minutes for large message hi
 MIT
 
 ## Credits
+
+Based on [jaswsunny/imessage-wrapped](https://github.com/jaswsunny/imessage-wrapped), the original
+project by Jasmine Sun. The click-through story, accuracy fixes and redesign are built on top of it.
 
 Generated with Claude Code

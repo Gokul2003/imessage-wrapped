@@ -34,9 +34,20 @@ def get_yearly_volume(df):
 
     return yearly
 
-def get_longest_streaks(df, top_n=10):
-    """Find longest daily texting streaks per contact."""
-    daily = df.groupby(['contact_name', 'date']).size().reset_index(name='count')
+def get_longest_streaks(df, top_n=10, require_both=True):
+    """Find longest daily texting streaks per contact.
+
+    require_both: a day only counts when both you and they sent at least one message that day
+    (otherwise any message in either direction keeps the streak alive).
+    """
+    daily = df.groupby(['contact_name', 'date']).agg(
+        count=('message_id', 'size'), min_from_me=('is_from_me', 'min'), max_from_me=('is_from_me', 'max'),
+    ).reset_index()
+    if require_both:
+        daily = daily[(daily['min_from_me'] == 0) & (daily['max_from_me'] == 1)]
+    daily = daily.drop(columns=['min_from_me', 'max_from_me'])
+    if daily.empty:
+        return pd.DataFrame(columns=['contact_name', 'streak_length', 'start_date', 'end_date'])
     daily = daily.sort_values(['contact_name', 'date'])
 
     daily['prev_date'] = daily.groupby('contact_name')['date'].shift(1)

@@ -1,7 +1,8 @@
 """People and relationship analysis."""
 import pandas as pd
 import numpy as np
-from config import CONVERSATION_GAP_HOURS, TOP_CONTACTS_COUNT, MIN_MESSAGES_FOR_TOP_CONTACT
+from config import (CONVERSATION_GAP_HOURS, CONVERSATION_REPLY_GAP_HOURS, TOP_CONTACTS_COUNT,
+                    MIN_MESSAGES_FOR_TOP_CONTACT)
 
 def get_top_contacts_alltime(df, n=TOP_CONTACTS_COUNT):
     """Get top N contacts by total message count."""
@@ -48,13 +49,21 @@ def calculate_lopsidedness(df):
     return stats.sort_values('lopsidedness', ascending=False)
 
 def identify_conversation_starts(df):
-    """Identify conversation initiators (first message after gap)."""
+    """Identify conversation initiators.
+
+    A message starts a conversation when it follows a gap of more than CONVERSATION_GAP_HOURS and
+    is not just a late reply: the previous message came from the same side, or the silence lasted
+    at least CONVERSATION_REPLY_GAP_HOURS. The first message with a contact is always a start.
+    """
     df = df.sort_values(['contact_name', 'datetime']).copy()
 
     df['prev_time'] = df.groupby('contact_name')['datetime'].shift(1)
+    df['prev_from_me'] = df.groupby('contact_name')['is_from_me'].shift(1)
     df['hours_since_last'] = (df['datetime'] - df['prev_time']).dt.total_seconds() / 3600
 
-    df['is_conversation_start'] = df['hours_since_last'] > CONVERSATION_GAP_HOURS
+    after_gap = df['hours_since_last'] > CONVERSATION_GAP_HOURS
+    not_a_reply = (df['prev_from_me'] == df['is_from_me']) | (df['hours_since_last'] >= CONVERSATION_REPLY_GAP_HOURS)
+    df['is_conversation_start'] = after_gap & not_a_reply
     df.loc[df['prev_time'].isna(), 'is_conversation_start'] = True
 
     return df
@@ -89,14 +98,16 @@ def calculate_response_times(df):
     responses = df[df['is_response'] & (df['response_seconds'] < 86400) & (df['response_seconds'] > 0)]
 
     your_responses = responses[responses['is_from_me'] == 1]
-    your_avg = your_responses.groupby('contact_name')['response_seconds'].median().reset_index()
-    your_avg.columns = ['contact_name', 'your_response_time_sec']
+    your_avg = your_responses.groupby('contact_name')['response_seconds'].agg(['median', 'count']).reset_index()
+    your_avg.columns = ['contact_name', 'your_response_time_sec', 'your_response_count']
 
     their_responses = responses[responses['is_from_me'] == 0]
-    their_avg = their_responses.groupby('contact_name')['response_seconds'].median().reset_index()
-    their_avg.columns = ['contact_name', 'their_response_time_sec']
+    their_avg = their_responses.groupby('contact_name')['response_seconds'].agg(['median', 'count']).reset_index()
+    their_avg.columns = ['contact_name', 'their_response_time_sec', 'their_response_count']
 
     response_stats = your_avg.merge(their_avg, on='contact_name', how='outer')
+    response_stats[['your_response_count', 'their_response_count']] = (
+        response_stats[['your_response_count', 'their_response_count']].fillna(0).astype(int))
     response_stats['your_response_time_min'] = response_stats['your_response_time_sec'] / 60
     response_stats['their_response_time_min'] = response_stats['their_response_time_sec'] / 60
 
@@ -154,7 +165,7 @@ def get_message_volume_over_time(df, contacts=None, top_n=10):
         contacts = top['contact_name'].tolist()
 
     df_filtered = df[df['contact_name'].isin(contacts)].copy()
-    df_filtered['year_month'] = df_filtered['datetime'].dt.to_period('M')
+    df_filtered['year_month'] = df_filtered['datetime'].dt.tz_localize(None).dt.to_period('M')
 
     monthly = df_filtered.groupby(['year_month', 'contact_name']).size().reset_index(name='count')
     monthly['year_month'] = monthly['year_month'].dt.to_timestamp()

@@ -1,20 +1,41 @@
 """Configuration for iMessage Wrapped analysis."""
+import os
 from pathlib import Path
-from datetime import datetime
 
 # Paths
 CHAT_DB_PATH = Path.home() / "Library/Messages/chat.db"
-OUTPUT_DIR = Path(__file__).parent / "output"
+OUTPUT_DIR = Path(os.environ.get("WRAPPED_OUTPUT_DIR", Path(__file__).parent / "output"))
 DATA_DIR = OUTPUT_DIR / "data"
 
-# Date range
-START_YEAR = 2017
-END_YEAR = 2026
+# Optional manual contact fixes, applied before filtering. JSON object:
+#   {"+15551234567": "Jane Doe", "someone@example.com": "Jane Doe", "Old Card Name": "New Name"}
+# Keys are phone numbers / emails (any format) or an existing display name; values are display names.
+# Mapping a second handle to an existing name merges the two threads. Personal data: keep it out of git.
+CONTACT_OVERRIDES_PATH = Path(os.environ.get(
+    "WRAPPED_CONTACT_OVERRIDES", Path(__file__).parent / "contacts_overrides.json"))
+
+# Local timezone used for hours, weekdays, dates and calendar years
+TIMEZONE = "America/New_York"
+
+# Date range. The report's real span comes from the data
+# (stats['first_date'/'last_date'/'first_year'/'last_year'/'years_covered']).
+# MIN_YEAR is an optional floor for extraction (None = keep everything).
+# For a single year, run `python main.py --year 2026` instead.
+MIN_YEAR = None
+
+# Your own handles are those used as destination_caller_id/account on at least this share of all
+# messages; 1:1 chats with them (texting yourself) are excluded.
+OWN_HANDLE_MIN_SHARE = 0.01
 
 # Analysis thresholds
 MIN_MESSAGES_FOR_TOP_CONTACT = 10
 CONVERSATION_GAP_HOURS = 4  # Hours of silence before new conversation
+# After a CONVERSATION_GAP_HOURS gap, answering the other person's last message is a reply, not a
+# new conversation, unless the silence lasted at least this long.
+CONVERSATION_REPLY_GAP_HOURS = 24
 TOP_CONTACTS_COUNT = 15
+# Minimum number of replies on each side before a response-time comparison is shown
+MIN_RESPONSES_FOR_RESPONSE_STATS = 30
 
 # Filter out these contacts (self, notifications, businesses, etc.)
 # Add your own name and any spam/business numbers
@@ -23,8 +44,8 @@ EXCLUDED_CONTACTS = {
     # "12345",  # Example: short codes for 2FA
 }
 
-# Minimum messages for sentiment analysis
-MIN_MESSAGES_FOR_SENTIMENT = 20
+# Minimum scored (text-bearing) messages for per-contact sentiment
+MIN_MESSAGES_FOR_SENTIMENT = 200
 
 # Minimum ratio of two-way messages to be included (filters out notification-only contacts)
 # If you sent 0 messages to them, or they sent 0 to you, exclude them

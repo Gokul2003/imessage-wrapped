@@ -11,31 +11,85 @@ from config import BORING_PHRASES, BORING_WORDS
 
 sia = SentimentIntensityAnalyzer()
 
-def extract_emojis(text):
-    """Extract all emojis from text."""
-    if not text:
-        return []
-    return [c for c in text if c in emoji.EMOJI_DATA]
+ATTACHMENT_CHAR = '\ufffc'
+URL_RE = re.compile(r'https?://\S+|www\.\S+', re.IGNORECASE)
+SKIN_TONE_RE = re.compile('[\U0001F3FB-\U0001F3FF]')
+NON_ASCII_RE = re.compile(r'[^\x00-\x7f]')
+WORD_RE = re.compile(r"\w+(?:['’]\w+)*")
 
-def get_top_emojis_by_year(df):
-    """Get top emojis for each year."""
-    df = df.copy()
-    df['emojis'] = df['text'].apply(extract_emojis)
+
+def text_series(df):
+    """Text for content analysis: attachment placeholders removed, never NaN.
+
+    Uses the 'text_clean' column from extract.py when present.
+    """
+    if 'text_clean' in df.columns:
+        return df['text_clean'].fillna('').astype(str)
+    return (df['text'].fillna('').astype(str)
+            .str.replace(ATTACHMENT_CHAR, '', regex=False).str.strip())
+
+
+def with_text(df):
+    """Copy of df with a 'ctext' column, keeping only rows that have text to analyze."""
+    out = df.copy()
+    out['ctext'] = text_series(out)
+    return out[out['ctext'] != '']
+
+
+def _canonical_emoji(e):
+    """Fold skin tones and the VS16 presentation selector so variants count as one emoji."""
+    e = SKIN_TONE_RE.sub('', e)
+    if not e:
+        return None  # a bare skin-tone swatch is not an emoji on its own
+    base = e.replace('\ufe0f', '')
+    if base + '\ufe0f' in emoji.EMOJI_DATA:
+        return base + '\ufe0f'
+    if e in emoji.EMOJI_DATA:
+        return e
+    return base if base else None
+
+
+def extract_emojis(text):
+    """Extract emojis from text as whole sequences (ZWJ, flags, keycaps), skin tones folded."""
+    if not text or not isinstance(text, str) or not NON_ASCII_RE.search(text):
+        return []
+    out = []
+    for item in emoji.emoji_list(text):
+        c = _canonical_emoji(item['emoji'])
+        if c:
+            out.append(c)
+    return out
+
+
+def count_words(text):
+    """Number of words in text (URLs ignored, apostrophe contractions count once)."""
+    if not text:
+        return 0
+    return len(WORD_RE.findall(URL_RE.sub(' ', text)))
+
+
+def get_top_emojis_by_year(df, top_n=10):
+    """Get your top emojis (sent messages) for each year.
+
+    top_n=None keeps every emoji (exact counts, so years can be summed for an all-time total).
+    """
+    df = with_text(df[df['is_from_me'] == 1])
+    df['emojis'] = df['ctext'].apply(extract_emojis)
 
     emoji_df = df[['year', 'emojis']].explode('emojis')
     emoji_df = emoji_df[emoji_df['emojis'].notna()]
 
     counts = emoji_df.groupby(['year', 'emojis']).size().reset_index(name='count')
     counts['rank'] = counts.groupby('year')['count'].rank(ascending=False, method='min')
+    if top_n is not None:
+        counts = counts[counts['rank'] <= top_n]
 
-    top_per_year = counts[counts['rank'] <= 10].sort_values(['year', 'rank'])
-
-    return top_per_year
+    return counts.sort_values(['year', 'rank'])
 
 def get_emoji_by_contact(df, top_n=10):
     """Get most used emojis per contact."""
-    sent = df[df['is_from_me'] == 1].copy()
-    sent['emojis'] = sent['text'].apply(extract_emojis)
+    sent = with_text(df[df['is_from_me'] == 1])
+    sent['emojis'] = sent['ctext'].apply(extract_emojis)
 
     emoji_df = sent[['contact_name', 'emojis']].explode('emojis')
     emoji_df = emoji_df[emoji_df['emojis'].notna()]
@@ -48,15 +102,15 @@ def get_emoji_by_contact(df, top_n=10):
     return top_per_contact
 
 def is_question(text):
-    """Check if text is a question."""
-    if not text:
+    """Check if text is a question ('?' outside of URLs)."""
+    if not text or not isinstance(text, str) or '?' not in text:
         return False
-    return '?' in text
+    return '?' in URL_RE.sub('', text)
 
 def get_question_ratio_by_year(df):
-    """Get ratio of questions per year."""
-    sent = df[df['is_from_me'] == 1].copy()
-    sent['is_question'] = sent['text'].apply(is_question)
+    """Get ratio of questions per year (sent messages that have text)."""
+    sent = with_text(df[df['is_from_me'] == 1])
+    sent['is_question'] = sent['ctext'].apply(is_question)
 
     yearly = sent.groupby('year').agg(
         total=('message_id', 'count'),
@@ -68,9 +122,9 @@ def get_question_ratio_by_year(df):
     return yearly
 
 def get_question_ratio_by_contact(df, min_messages=50):
-    """Get ratio of questions per contact."""
-    sent = df[df['is_from_me'] == 1].copy()
-    sent['is_question'] = sent['text'].apply(is_question)
+    """Get ratio of questions per contact (sent messages that have text)."""
+    sent = with_text(df[df['is_from_me'] == 1])
+    sent['is_question'] = sent['ctext'].apply(is_question)
 
     by_contact = sent.groupby('contact_name').agg(
         total=('message_id', 'count'),
@@ -92,34 +146,38 @@ def calculate_sentiment(text):
         return {'compound': 0, 'pos': 0, 'neu': 0, 'neg': 0}
 
 def get_sentiment_by_contact(df, min_messages=50):
-    """Get average sentiment scores per contact."""
-    df = df.copy()
+    """Get average sentiment scores per contact.
 
-    sentiments = df['text'].apply(calculate_sentiment)
-    df['sentiment_compound'] = sentiments.apply(lambda x: x['compound'])
-    df['sentiment_pos'] = sentiments.apply(lambda x: x['pos'])
-    df['sentiment_neg'] = sentiments.apply(lambda x: x['neg'])
+    Averages only over messages that have text (attachment-only rows are not scored) and keeps
+    contacts with at least `min_messages` scored messages. Reuses sentiment columns from
+    add_sentiment_to_df when present.
+    """
+    if 'sentiment_compound' not in df.columns:
+        df = add_sentiment_to_df(df)
 
     by_contact = df.groupby('contact_name').agg(
         total_messages=('message_id', 'count'),
+        scored_messages=('sentiment_compound', 'count'),
         avg_sentiment=('sentiment_compound', 'mean'),
         avg_positive=('sentiment_pos', 'mean'),
         avg_negative=('sentiment_neg', 'mean'),
     ).reset_index()
 
-    by_contact = by_contact[by_contact['total_messages'] >= min_messages]
+    by_contact = by_contact[by_contact['scored_messages'] >= min_messages]
 
     return by_contact.sort_values('avg_sentiment', ascending=False)
 
 def clean_text_for_phrases(text):
     """Clean text for phrase extraction, preserving contractions."""
-    if not text:
+    if not text or not isinstance(text, str):
         return ""
-    text = text.lower()
+    text = text.replace(ATTACHMENT_CHAR, ' ').lower()
+    # iPhone smart quotes -> ASCII so contractions match
+    text = text.replace('\u2019', "'").replace('\u2018', "'")
     # Remove URLs
-    text = re.sub(r'http\S+|www\S+', '', text)
+    text = re.sub(r'https?://\S+|www\.\S+|http\S+|www\S+', ' ', text)
     # Remove email addresses
-    text = re.sub(r'\S+@\S+\.\S+', '', text)
+    text = re.sub(r'\S+@\S+\.\S+', ' ', text)
     # Convert contractions to expanded form for better analysis
     contractions = {
         "don't": "dont", "didn't": "didnt", "doesn't": "doesnt",
@@ -139,8 +197,20 @@ def clean_text_for_phrases(text):
         text = text.replace(contraction, expanded)
     # Remove remaining punctuation except spaces
     text = re.sub(r'[^\w\s]', ' ', text)
+    # Drop tokens containing digits (times, prices, codes, URL remnants) and underscores
+    text = re.sub(r'\b\w*[\d_]\w*\b', ' ', text)
     text = ' '.join(text.split())
     return text
+
+
+def _clean_sent_texts(df):
+    """Sent messages that have text, with a 'clean_text' column for phrase/topic work."""
+    sent = with_text(df[df['is_from_me'] == 1])
+    if 'clean_text' in sent.columns:
+        sent = sent.copy()
+    else:
+        sent['clean_text'] = sent['ctext'].apply(clean_text_for_phrases)
+    return sent[sent['clean_text'] != '']
 
 def is_substring_of_existing(phrase, existing_phrases):
     """Check if phrase is a substring of any existing phrase or vice versa."""
@@ -151,16 +221,18 @@ def is_substring_of_existing(phrase, existing_phrases):
 
 def get_top_phrases_by_year(df, n_phrases=20):
     """Get top phrases for each year, excluding boring ones and deduplicating."""
-    sent = df[df['is_from_me'] == 1].copy()
-    sent['clean_text'] = sent['text'].apply(clean_text_for_phrases)
+    sent = _clean_sent_texts(df)
 
     results = []
 
     for year in sorted(sent['year'].unique()):
         year_texts = sent[sent['year'] == year]['clean_text'].tolist()
+        if len(year_texts) < 3:
+            continue
 
-        # Require 3-5 word phrases
-        vectorizer = CountVectorizer(ngram_range=(3, 5), min_df=3, max_df=0.5)
+        # Require 3-5 word phrases; keep 1-character tokens ('i', 'u', 'a') so phrases are verbatim
+        vectorizer = CountVectorizer(ngram_range=(3, 5), min_df=3, max_df=0.5,
+                                     token_pattern=r'(?u)\b\w+\b')
         try:
             X = vectorizer.fit_transform(year_texts)
             phrases = vectorizer.get_feature_names_out()
@@ -203,20 +275,26 @@ def get_top_phrases_by_year(df, n_phrases=20):
                     break
 
             results.extend(filtered)
-        except:
+        except ValueError as e:
+            print(f"  Phrase extraction skipped for {year}: {e}")
             continue
 
-    return pd.DataFrame(results)
+    return pd.DataFrame(results, columns=['year', 'phrase', 'count'])
 
 def get_unique_words_by_year(df, n_words=10):
     """Find words that spiked in specific years using TF-IDF."""
-    sent = df[df['is_from_me'] == 1].copy()
-    sent['clean_text'] = sent['text'].apply(clean_text_for_phrases)
+    sent = _clean_sent_texts(df)
+    if sent.empty:
+        return pd.DataFrame(columns=['year', 'word', 'tfidf_score'])
 
     yearly_texts = sent.groupby('year')['clean_text'].apply(' '.join).reset_index()
 
     vectorizer = TfidfVectorizer(min_df=1, stop_words='english', max_features=5000)
-    X = vectorizer.fit_transform(yearly_texts['clean_text'])
+    try:
+        X = vectorizer.fit_transform(yearly_texts['clean_text'])
+    except ValueError as e:
+        print(f"  Unique-word extraction skipped: {e}")
+        return pd.DataFrame(columns=['year', 'word', 'tfidf_score'])
     features = vectorizer.get_feature_names_out()
 
     results = []
@@ -237,7 +315,7 @@ def get_unique_words_by_year(df, n_words=10):
                 if count >= n_words:
                     break
 
-    return pd.DataFrame(results)
+    return pd.DataFrame(results, columns=['year', 'word', 'tfidf_score'])
 
 def normalize_word(word):
     """Normalize word for deduplication (handle singular/plural)."""
@@ -265,8 +343,7 @@ def is_duplicate_word(word, existing_words):
 
 def get_topics_by_year(df, n_topics=5, n_top_words=8):
     """Extract topics per year using NMF, focusing on meaningful nouns/topics."""
-    sent = df[df['is_from_me'] == 1].copy()
-    sent['clean_text'] = sent['text'].apply(clean_text_for_phrases)
+    sent = _clean_sent_texts(df)
 
     results = []
 
@@ -276,19 +353,11 @@ def get_topics_by_year(df, n_topics=5, n_top_words=8):
         if len(year_texts) < 100:
             continue
 
+        k = min(n_topics, len(year_texts) // 20)
         try:
             # Use both unigrams and bigrams to capture compound topics like "machine learning"
-            vectorizer = TfidfVectorizer(
-                max_features=2000,
-                min_df=5,
-                max_df=0.7,
-                stop_words='english',
-                ngram_range=(1, 2),  # Include bigrams for compound terms
-            )
-            X = vectorizer.fit_transform(year_texts)
-            features = vectorizer.get_feature_names_out()
-
-            nmf = NMF(n_components=min(n_topics, len(year_texts)//20), random_state=42, max_iter=200)
+            X, features = _fit_tfidf(year_texts, k, max_features=2000, min_df=5, max_df=0.7)
+            nmf = NMF(n_components=k, random_state=42, max_iter=500)
             nmf.fit(X)
 
             for topic_idx, topic in enumerate(nmf.components_):
@@ -322,16 +391,15 @@ def get_topics_by_year(df, n_topics=5, n_top_words=8):
                         'topic_id': topic_idx,
                         'top_words': ', '.join(top_words),
                     })
-        except Exception as e:
-            print(f"Topic modeling failed for {year}: {e}")
+        except ValueError as e:
+            print(f"  Topic modeling failed for {year}: {e}")
             continue
 
-    return pd.DataFrame(results)
+    return pd.DataFrame(results, columns=['year', 'topic_id', 'top_words'])
 
 def get_topics_by_contact(df, contacts=None, n_topics=3, n_top_words=5):
     """Extract topics per contact, focusing on meaningful nouns/topics."""
-    sent = df[df['is_from_me'] == 1].copy()
-    sent['clean_text'] = sent['text'].apply(clean_text_for_phrases)
+    sent = _clean_sent_texts(df)
 
     if contacts is None:
         top = sent.groupby('contact_name').size().sort_values(ascending=False).head(10)
@@ -345,18 +413,10 @@ def get_topics_by_contact(df, contacts=None, n_topics=3, n_top_words=5):
         if len(contact_texts) < 50:
             continue
 
+        k = min(n_topics, len(contact_texts) // 20)
         try:
-            vectorizer = TfidfVectorizer(
-                max_features=500,
-                min_df=3,
-                max_df=0.8,
-                stop_words='english',
-                ngram_range=(1, 2),  # Include bigrams
-            )
-            X = vectorizer.fit_transform(contact_texts)
-            features = vectorizer.get_feature_names_out()
-
-            nmf = NMF(n_components=min(n_topics, len(contact_texts)//20), random_state=42, max_iter=200)
+            X, features = _fit_tfidf(contact_texts, k, max_features=500, min_df=3, max_df=0.8)
+            nmf = NMF(n_components=k, random_state=42, max_iter=500)
             nmf.fit(X)
 
             for topic_idx, topic in enumerate(nmf.components_):
@@ -384,18 +444,50 @@ def get_topics_by_contact(df, contacts=None, n_topics=3, n_top_words=5):
                         'topic_id': topic_idx,
                         'top_words': ', '.join(top_words),
                     })
-        except:
+        except ValueError as e:
+            print(f"  Topic modeling failed for a contact: {e}")
             continue
 
-    return pd.DataFrame(results)
+    return pd.DataFrame(results, columns=['contact_name', 'topic_id', 'top_words'])
+
+def _fit_tfidf(texts, n_components, max_features, min_df, max_df):
+    """Fit a uni+bigram TF-IDF, relaxing min_df/max_df if the vocabulary is too small for NMF."""
+    attempts = [(min_df, max_df), (2, 0.9), (1, 0.95)]
+    last_err = None
+    for mn, mx in attempts:
+        vectorizer = TfidfVectorizer(
+            max_features=max_features,
+            min_df=mn,
+            max_df=mx,
+            stop_words='english',
+            ngram_range=(1, 2),
+        )
+        try:
+            X = vectorizer.fit_transform(texts)
+        except ValueError as e:
+            last_err = e
+            continue
+        if n_components >= 1 and X.shape[1] >= n_components:
+            return X, vectorizer.get_feature_names_out()
+        last_err = ValueError(f"vocabulary of {X.shape[1]} terms is smaller than {n_components} topics")
+    raise last_err or ValueError("no documents")
+
 
 def add_sentiment_to_df(df):
-    """Add sentiment scores to dataframe."""
-    sentiments = df['text'].apply(calculate_sentiment)
+    """Add VADER sentiment columns. Messages without text (attachment-only etc.) get NaN, so
+    they don't drag averages toward neutral."""
+    texts = text_series(df).tolist()
+    compound, pos, neg = [], [], []
+    for t in texts:
+        if t:
+            sc = calculate_sentiment(t)
+            compound.append(sc['compound']); pos.append(sc['pos']); neg.append(sc['neg'])
+        else:
+            compound.append(np.nan); pos.append(np.nan); neg.append(np.nan)
     df = df.copy()
-    df['sentiment_compound'] = sentiments.apply(lambda x: x['compound'])
-    df['sentiment_pos'] = sentiments.apply(lambda x: x['pos'])
-    df['sentiment_neg'] = sentiments.apply(lambda x: x['neg'])
+    df['sentiment_compound'] = compound
+    df['sentiment_pos'] = pos
+    df['sentiment_neg'] = neg
     return df
 
 if __name__ == "__main__":
