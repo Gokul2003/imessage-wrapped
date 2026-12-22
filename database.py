@@ -11,6 +11,9 @@ FULL_DISK_ACCESS_HELP = (
     "Full Disk Access for the app you run this from (Terminal, iTerm, VS Code...), quit that app "
     "completely, open it again and retry.")
 
+EMPTY_DATABASE_HELP = (
+    "The Messages database is empty. Open the Messages app, let it load your conversations, then try again.")
+
 
 def open_readonly(path, table):
     """Read-only connection to an SQLite file that must have `table`. Raises sqlite3.Error."""
@@ -58,4 +61,6 @@ def connect_db():
             raise WrappedError(FULL_DISK_ACCESS_HELP)
         if 'locked' in text:
             raise WrappedError("The Messages database is busy. Quit the Messages app and try again.")
-        raise WrappedError(f"{path} is not a Messages database ({text}).")
+        if path.stat().st_size == 0 or (path == config.DEFAULT_CHAT_DB_PATH and 'no such table' in text):
+            raise WrappedError(EMPTY_DATABASE_HELP)
+        raise WrappedError(f"{path} is not a Messages database ({text}). Point --db at a copy of chat.db.")

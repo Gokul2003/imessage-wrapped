@@ -22,7 +22,7 @@ def small(name="Ana", n=8, **kw):
 def test_help(tmp_path):
     run = run_main(tmp_path, "--help")
     assert run.code == 0
-    for option in ("--year", "--all-time", "--db", "--open", "--check"):
+    for option in ("--year", "--all-time", "--db", "--open", "--no-photos", "--check"):
         assert option in run.out, option
 
 
@@ -91,6 +91,20 @@ def test_overrides_file(tmp_path):
 
 
 @pytest.mark.background
+def test_overrides_can_rename_a_person_everywhere(tmp_path):
+    """By the name on the card, so that a person with a number and an email stays one person."""
+    m = FakeMac()
+    p = m.saved("Ana", "Castellan", "+12025550101", more_handles=["ana@example.com"])
+    c = m.direct(p)
+    for i in range(12):
+        m.send(c, (ME, p)[i % 2], m.local(2026, 4, 1 + i), "plain words here", via=p.handles[i // 6])
+    home = m.write(tmp_path / "home")["home"]
+    (home / "contacts_overrides.json").write_text(json.dumps({"Ana Castellan": "Annie"}), encoding="utf-8")
+    run = run_main(tmp_path, home=home, mac=m).ok()
+    assert set(run.messages["contact_name"]) == {"Annie"} and run.stats["direct"]["people"] == 1
+
+
+@pytest.mark.background
 def test_now_decides_what_is_still_in_the_future(tmp_path):
     m = small()
     run = run_main(tmp_path, mac=m, env={"WRAPPED_NOW": "2026-04-04T00:00:00Z"}).ok()
@@ -122,8 +136,8 @@ def test_check_reports_trouble(tmp_path, trouble):
     if trouble == "no database":
         run = run_main(tmp_path, "--check")
     elif trouble == "missing package":
-        run = run_main(tmp_path, "--check", mac=small(), env={"FAKEMAC_MISSING": "plotly"})
-        assert "plotly" in run.said
+        run = run_main(tmp_path, "--check", mac=small(), env={"FAKEMAC_MISSING": "nltk"})
+        assert "nltk" in run.said
     else:
         run = run_main(tmp_path, "--check", env={"FAKEMAC_PLATFORM": "linux"}, drop_env=["WRAPPED_DB", "WRAPPED_ADDRESSBOOK"])
     assert run.code == 1, run.said
@@ -134,6 +148,14 @@ def test_check_reports_trouble(tmp_path, trouble):
 def test_open_option_opens_the_story(tmp_path):
     run = run_main(tmp_path, "--open", mac=small()).ok()
     assert any("story.html" in x for x in run.logged("OPEN")), run.log
+    assert 'href="wrapped.html"' in (run.output / "story.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.background
+def test_no_photos_option(tmp_path):
+    run = run_main(tmp_path, "--no-photos", mac=small()).ok()
+    for page in ("story.html", "wrapped.html"):
+        assert "base64" not in (run.output / page).read_text(encoding="utf-8")
 
 
 @pytest.mark.background

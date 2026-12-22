@@ -1,4 +1,4 @@
-"""The click-through story that main.py writes: right totals, one-on-one only for people, never empty."""
+"""The click-through story that main.py writes: right totals for one-on-one and groups, never empty."""
 import json
 import os
 import re
@@ -32,8 +32,8 @@ def test_story_shows_the_right_totals(mac, period, suffix):
     page = (mac / "output" / f"story{suffix}.html").read_text(encoding="utf-8")
     right = json.loads((mac / "expected.json").read_text(encoding="utf-8"))[period]
     shown = re.search(r'<section class="card[^>]*id="c-total".*?</section>', page, re.S).group(0)
-    assert f"{right['direct']['total']:,}" in shown
-    assert f"{right['group']['total']:,} more in group chats" in shown
+    for count in (right["total"], right["direct"]["total"], right["group"]["total"]):
+        assert f"{count:,}" in shown
     assert f"{right['direct']['sent']:,}" in page and f"{right['direct']['received']:,}" in page
 
 
@@ -41,7 +41,7 @@ def test_story_shows_the_right_totals(mac, period, suffix):
 def test_story_is_complete_and_links_to_the_report(mac, suffix):
     page = (mac / "output" / f"story{suffix}.html").read_text(encoding="utf-8")
     cards = re.findall(r'id="c-(\w+)"', page)
-    for card in ("intro", "total", "split", "numberone", "topfive", "busiest", "clock", "summary"):
+    for card in ("intro", "total", "split", "numberone", "topfive", "groups", "busiest", "clock", "summary"):
         assert card in cards
     assert f'href="wrapped{suffix}.html"' in page
     assert not re.search(r'(?:src|href)="https?:', page)

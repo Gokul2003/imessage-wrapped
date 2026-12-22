@@ -72,6 +72,7 @@ def write_nltk_data(folder):
 
 
 NLTK_DATA = write_nltk_data(SANDBOX / "nltk_data")
+os.environ["NLTK_DATA"] = str(NLTK_DATA)
 
 # `open` and `osascript` that open nothing
 BIN = SANDBOX / "bin"

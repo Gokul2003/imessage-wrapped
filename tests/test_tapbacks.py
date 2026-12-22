@@ -12,14 +12,19 @@ REACTIONS = [
     "Reacted 👍🏽 to “see you there”", "Reacted 👨‍👩‍👧 to “ok”", "Removed a heart from “ok”", "Removed a like from “see you there”",
     "Removed an exclamation from “ok”", "Removed a question mark from “ok”", "Liked “two\nlines”", "Loved “she said “hi” to me”",
     "Liked “%s”" % ("a long story " * 40).strip(), "Loved “”",
+    # Google Messages: just the emoji, with invisible spaces around the parts
+    "\u200a\u200b👍\u200b to \u200a“see you there”\u200a", "👍 to “ok”", "👍🏽 to “ok”", "❤️ to “ok”", "‼️ to “two\nlines”",
+    "\u200b1️⃣\u200b to “ok”", "Reacted with 🔥 to “ok”", "\u200bLiked “ok”", " Loved “ok”",
     # to a picture: no quote to show
+    "Loved 2 images", "Liked a contact card",
     "Liked an image", "Loved an image", "Laughed at a movie", "Emphasized an attachment",
 ]
 MESSAGES = [
     "Liked it a lot", "Loved that movie", "Laughed at myself today", "Questioned everything today", "Emphasized the wrong word",
     "Reacted badly to the news", "Removed the old tires", "Liked", "loved “ok”", "I Liked “see you there”",
     "Loved “Titanic” so much", "Disliked “Cats”, sorry", "Loved an image of the lighthouse you sent",
-    "“see you there”", "Liked: “see you there”", OBJ + "Liked the view",
+    "“see you there”", "Liked: “see you there”", OBJ + "Liked the view", "I said 👍 to “ok”", "👍 to that", "👍 to “ok”, right?",
+    "back to “normal”", "$ to “euro”", "5 to “ten”", "Loved 2 of them", "👍", "“ok” to “fine”",
 ]
 
 

@@ -1,15 +1,19 @@
-"""Story cards about habits: total, split, busiest, clock, reply, emoji, phrases, persona.
+"""Story cards about habits: total, split, groups, busiest, clock, reply, emoji, phrases, persona.
 
 Each card is fn(S) -> dict | None. The markup is the finished picture; the CSS only adds the way in,
 so a card still reads with animation off. Sizes use --u, which is 1% of the card's width.
+
+Most numbers here cover every chat. The balance and the reply times are one-on-one only, the groups
+card is groups only, and each card says which.
 """
 import datetime as dt
 import math
 import random
+import re
 
 from report import esc, fmt_compact, fmt_date, fmt_hour, fmt_int, fmt_month
 
-from .words import count, nb, plural
+from .words import avatar, count, nb, plural
 
 COBALT, CORAL, LIME, PINK, VIOLET = '#2B4BFF', '#FF5A3C', '#D4FF3A', '#FF9BD2', '#6B2BFF'
 TEAL, SUN, INK, CREAM = '#00C2A8', '#FFC21A', '#0E0E10', '#FFF3E0'
@@ -56,6 +60,8 @@ def _em(text):
             w += .70
         elif ch.isdigit():
             w += .64
+        elif ord(ch) >= 0x1F000:
+            w += 1.3
         elif ord(ch) > 0x2E80:
             w += 1.05
         else:
@@ -74,6 +80,13 @@ def _fit_line(text, width, biggest, smallest=4.0):
     return round(max(smallest, min(biggest, width / (_em(text) or 1))), 2)
 
 
+def _fit_name(name, width, biggest, smallest=4.0):
+    """Font size in u for a name: on one line while that stays big, otherwise on two."""
+    one = _fit_line(name, width, biggest, 0)
+    two = min(_fit(name, width, biggest, 0), 1.7 * width / (_em(name) or 1))
+    return round(max(smallest, one if one >= biggest * .74 else two), 2)
+
+
 def _when(S):
     """'in 2026, through Dec 22' / 'in 2026' / 'Mar 2018 to Dec 22, 2026'."""
     label = str(S.get('period_label') or '').strip()
@@ -90,10 +103,14 @@ def _when(S):
 
 
 def _span(sec):
-    """A duration as (number, unit): 22 -> ('22', 'sec'), 5400 -> ('1.5', 'hours')."""
-    if sec < 90:
+    """A duration as (number, unit): 22 -> ('22', 'sec'), 150 -> ('2.5', 'min'), 5400 -> ('1.5', 'hours').
+
+    Fine enough that the gap between two of them still adds up on the card."""
+    if sec < 120:
         n = max(1, int(round(sec)))
         return str(n), 'sec'
+    if sec < 600:
+        return f'{sec / 60:.1f}'.removesuffix('.0'), 'min'
     if sec < 5400:
         return str(int(round(sec / 60))), 'min'
     if sec < 172800:
@@ -110,6 +127,25 @@ def _span_words(sec):
 
 def _card(html, bg, ink, accent, duration, label):
     return {'html': html, 'bg': bg, 'ink': ink, 'accent': accent, 'duration': duration, 'label': label}
+
+
+def _scope(S, key):
+    """S['direct'] or S['groups'], with only the numbers that are really there."""
+    return {k: v for k, v in (S.get(key) or {}).items() if v is not None}
+
+
+def _pct(part):
+    """A share in words: never 0% for something, never 100% for less than everything."""
+    if 0 < part < .01:
+        return 'under 1%'
+    if .99 < part < 1:
+        return 'over 99%'
+    return f'{part * 100:.0f}%'
+
+
+def _with_groups(S):
+    """', groups included' for a number about every chat, when there are groups to include."""
+    return ', groups included' if _pos(_scope(S, 'groups').get('total')) else ''
 
 
 def _tail():
@@ -141,50 +177,64 @@ def total(S):
     n = _pos(S.get('total'))
     if n is None:
         return None
-    text = fmt_int(n)
-    groups = text.split(',')
+    groups = fmt_int(n).split(',')
+    if len(groups) > 1 and len(groups[0]) == 1:     # '2,083' on one line: a single digit is not a line of its own
+        groups[:2] = [','.join(groups[:2])]
     col, rows = 0, []
     for gi, g in enumerate(groups):
         cells = ''
         for ch in g:
-            cells += _digit(int(ch), col)
-            col += 1
-        rows.append(f'<div class="row">{cells}{COMMA if gi < len(groups) - 1 else ""}</div>')
+            cells += COMMA if ch == ',' else _digit(int(ch), col)
+            col += ch != ','
+        rows.append(f'<div class="row{" w4" if "," in g else ""}">{cells}{COMMA if gi < len(groups) - 1 else ""}</div>')
     avg = _pos(S.get('avg_per_day'))
     if avg is None and _pos(S.get('days_in_range')):
         avg = n / S['days_in_range']
-    beat = ''
-    if avg and avg >= 1.5:
-        gap = 1440 / avg
-        if gap < 1.5:
-            pace = 'That’s about one a minute.'
-        elif gap < 90:
-            pace = f'That’s one every {gap:.0f} minutes.'
-        else:
-            pace = f'That’s one every {gap / 60:.0f} hours.'
-        a = fmt_int(avg)
-        beat = (f'<div class="beat"><p class="big"><b style="font-size:calc(var(--u)*{_fit_line(a, 58, 31)})">{a}</b>'
-                f'<span>a<br>day</span></p><p class="sm">{pace}</p></div>')
-    groups_n = _pos(S.get('group_msgs'))
-    more = f'<p class="more r" style="--d:15">Plus {fmt_int(groups_n)} more in group chats.</p>' if groups_n else ''
-    html = (f'<div class="top{" plus" if more else ""}"><p class="kick r">One-on-one messages<br>{esc(_when(S))}</p>'
-            f'<h2 class="g{min(len(groups), 4)}"><span class="sr">{count(n, "message")}</span>'
-            f'<span aria-hidden="true">{"".join(rows)}<span class="msgs">{plural(n, "message")}</span></span></h2>{more}</div>{beat}')
-    return _card(html, LIME, INK, COBALT, 7500, f'{count(n, "one-on-one message")}, sent and received, {_when(S)}'
-                 + (f'. Plus {fmt_int(groups_n)} more in group chats' if groups_n else ''))
+    pace = f'<p class="pace r" style="--d:14">That’s {fmt_int(avg)} a day.</p>' if avg and avg >= 1.5 else ''
+    direct, grouped = _scope(S, 'direct').get('total') or 0, _scope(S, 'groups').get('total') or 0
+    mix, both = '', ''
+    if direct and grouped:
+        part = direct / (direct + grouped)
+        both = f'. {fmt_int(direct)} one-on-one and {fmt_int(grouped)} in group chats'
+        sides = _block('one', direct, part, 'one-on-one', 'one-on-one') + _block('grp', grouped, 1 - part, 'in groups', 'groups')
+        mix = f'<div class="mix{" slim" if " out" in sides else ""}">{sides}</div>'
+    elif (direct or grouped) and n > 1:
+        where = 'one-on-one' if direct else 'in groups'
+        both = f'. All of them {where}'
+        mix = f'<div class="mix slim"><div class="mx all"><p><b style="--f:14">All of them</b><span>{where}</span></p></div></div>'
+    when = _when(S)
+    when = 'in all' if when in ('', 'of all time') else when
+    html = (f'<div class="top"><p class="kick r">{esc(when[:1].upper() + when[1:])},<br>you sent and received</p>'
+            f'<h2 class="g{min(len(groups), 4)}{" w" if "," in groups[0] else ""}"><span class="sr">{count(n, "message")}</span>'
+            f'<span aria-hidden="true">{"".join(rows)}<span class="msgs">{plural(n, "message")}</span></span></h2>{pace}</div>{mix}')
+    return _card(html, LIME, INK, COBALT, 8000, f'{count(n, "message")}, sent and received, {when}{both}')
+
+
+def _block(kind, n, part, label, short):
+    """One side of the bar along the bottom. Its width is its share; a side without room for its words has them above it."""
+    num, slim = fmt_int(n), part < .32
+    size = _fit_line(num, part * 100 - (6 if slim else 9), 15, 0)
+    out = slim and (part * 100 - 5 < _em(short) * 4.7 or size < 4.2)    # 4.7: the smallest phone
+    size, label = _fit_line(num, 34, 10) if out else size, short if slim and not out else label
+    return (f'<div class="mx {kind}{" out" if out else " sl" if slim else ""}" style="--w:{part * 100:.2f}"><p><b style="--f:{size}">{num}</b>'
+            f'<span>{label}</span></p></div>')
 
 
 # ---------------------------------------------------------------- split
 
 def split(S):
-    s, r = _num(S.get('sent')), _num(S.get('received'))
+    d = _scope(S, 'direct')
+    s, r = _num(d.get('sent')), _num(d.get('received'))
+    where = 'One-on-one'
+    if not (s or r):        # nothing one-on-one: the balance of everything there is
+        s, r, where = _num(S.get('sent')), _num(S.get('received')), 'Across your chats'
     if s is None or r is None or s < 0 or r < 0 or s + r <= 0:
         return None
     share = s / (s + r)
     diff = fmt_int(abs(s - r))
-    sub = f'One-on-one, {"you" if s > r else "they"} sent {diff} more.'
+    sub = f'{where}, {"you" if s > r else "they"} sent {diff} more.'
     if s == r:
-        head, sub = 'Perfectly even.', 'One-on-one, there’s not one message in it.'
+        head, sub = 'Perfectly even.', f'{where}, there’s not one message in it.'
     elif abs(share - .5) <= .005:       # 49.5 to 50.5
         head = 'Almost exactly even.'
     elif abs(share - .5) <= .03:
@@ -201,16 +251,17 @@ def split(S):
                 else '<path d="M26 84C20 96 10 102-4 103 4 96 8 86 8 72Z"/>')
         return (f'<div class="ball {kind}{small}" style="--d:{d:.4f}"><svg viewBox="0 0 100 100" aria-hidden="true">'
                 f'<circle cx="50" cy="50" r="50"/>{tail}</svg><p><span>{who}</span>'
-                f'<b style="--f:{1 / max(_em(num), 2.4):.3f}">{num}</b><span>{part * 100:.0f}%</span></p></div>')
+                f'<b style="--f:{1 / max(_em(num), 2.4):.3f}">{num}</b><span>{_pct(part)}</span></p></div>')
 
     words = _pos(S.get('words_sent'))
     shelf = ''
     if words:
         novels = words / WORDS_PER_NOVEL
         line = books = ''
+        every = _with_groups(S)
         if novels >= .5:
             n = f'{novels:.0f}' if novels >= 10 else f'{novels:.1f}'.removesuffix('.0')
-            line = f'<p class="nov">About <b>{n} novel{"" if n == "1" else "s"}</b>, at 80,000 words each.</p>'
+            line = f'<p class="nov">About <b>{n}&nbsp;novel{"" if n == "1" else "s"}</b>{every}.<br>One novel = 80,000 words.</p>'
             shown = max(1, min(math.ceil(novels - .05), 36))
             rnd = random.Random(7)
             fills = [CORAL, SUN, PINK, TEAL, CREAM, VIOLET]
@@ -221,12 +272,61 @@ def split(S):
                           f'--i:{i if shown < 15 else i * 14 / shown:.1f}"><u></u></i>')
             books = f'<div class="books" aria-hidden="true" style="--n:{max(shown, 6)}">{books}</div>'
         elif novels >= .01:
-            line = f'<p class="nov">About <b>{novels * 100:.0f}% of a novel</b>, at 80,000 words.</p>'
-        shelf = (f'<div class="shelf"><p class="wd r" style="--d:11"><b>{fmt_int(words)}</b> {plural(words, "word")} sent by you</p>'
+            line = f'<p class="nov">About <b>{novels * 100:.0f}%&nbsp;of&nbsp;a&nbsp;novel</b>{every}.<br>One novel = 80,000 words.</p>'
+        else:
+            line = f'<p class="nov">{every[2:].capitalize()}</p>'
+        shelf = (f'<div class="shelf"><p class="wd r" style="--d:11"><b>{fmt_int(words)}</b> {plural(words, "word")} from you</p>'
                  f'<div class="r" style="--d:13">{line}</div>{books}</div>')
     html = (f'<div class="hd r"><h2>{head}</h2><p>{sub}</p></div>'
             f'<div class="balls">{ball("them", "They sent", r, 1 - share)}{ball("you", "You sent", s, share)}</div>{shelf}')
-    return _card(html, INK, CREAM, CORAL, 8500, f'One-on-one, you sent {count(s, "message")} and received {fmt_int(r)}')
+    return _card(html, INK, CREAM, CORAL, 8500, f'{where}, you sent {count(s, "message")} and received {fmt_int(r)}')
+
+
+# ---------------------------------------------------------------- groups
+
+def _group_label(g):
+    """An unnamed group is called after its people. '+ 4 more' can go: the size stands right below."""
+    name = str(g.get('name') or '').strip()
+    return name if g.get('named', True) else re.sub(r' \+ \d+ more$', '', name)
+
+
+def groups(S):
+    g = _scope(S, 'groups')
+    n, many = _pos(g.get('total')), _pos(g.get('count'))
+    if not n or not many:
+        return None
+    top = [t for t in (g.get('top') or []) if str(t.get('name') or '').strip() and _pos(t.get('total'))]
+    top = sorted(top, key=lambda t: -t['total'])[:5]
+    most = top[0]['total'] if top else 1
+    # The area of a picture is its group's share of messages. One too small to see is left out, not blown up.
+    top = [t for t in top if t['total'] >= most * .06]
+    rows, room, wide = '', [], {1: 88, 2: 44, 3: 44}.get(len(top), 50)
+    for i, t in enumerate(top):
+        d = math.sqrt(t['total'] / most)
+        room.append(max(d, .46))        # a row is never lower than its words
+        name, size = _group_label(t), _pos(t.get('members'))
+        who = f'<span>you + {fmt_int(size)}</span>' if size else ''
+        big = _fit_name(name, wide, 15 if len(top) == 1 else 10)
+        rows += (f'<li style="--r:{d:.4f};--i:{i}"><span class="pic">{avatar(S, t["name"], photo=t.get("photo"))}</span>'
+                 f'<div class="tx"><b class="nm" style="--f:{big}">{esc(name)}</b>'
+                 f'<p><span><b>{fmt_int(t["total"])}</b>{" " + plural(t["total"], "message") if i == 0 else ""}</span>{who}</p></div></li>')
+    sent = _num(g.get('sent'))
+    yours = '' if sent is None else f' You sent {_pct(sent / n)}.' if sent else ' You just read along.'
+    loud = ''
+    t = g.get('top_talker') or {}
+    if t.get('name') and _pos(t.get('count')):
+        told = count(t['count'], 'message')
+        if (_pos(t.get('chats')) or 0) > 1:
+            chats = f'{fmt_int(t["chats"])} groups'
+            told += ', ' + chats if _em(f'{told}, {chats}') < 14.2 else f'<br>in {chats}'
+        size = _fit(t['name'], 56, 9.5, 5)
+        loud = (f'<div class="loud">{avatar(S, t["name"])}<div class="say"><p>You heard most from</p><b style="font-size:calc(var(--u)*{size})">'
+                f'{esc(t["name"])}</b><p>{told}</p></div></div>')
+    html = (f'<div class="col"><div class="hd"><h2 class="r">Your <span class="n cu" data-to="{int(many)}">{fmt_int(many)}</span><br>'
+            f'{plural(many, "group chat")}</h2><p class="r" style="--d:2">{count(n, "message")}.{yours}</p></div>'
+            f'<div class="list"><ol class="n{len(top)}" style="--all:{sum(room):.3f};--four:{sum(room[:4]):.3f};--n:{len(top)}">{rows}</ol></div>{loud}</div>')
+    return _card(html, COBALT, CREAM, LIME, 9000, f'{count(many, "group chat")} with {count(n, "message")}'
+                 + (f'. The biggest is {_group_label(top[0])}' if top else ''))
 
 
 # ---------------------------------------------------------------- busiest
@@ -251,13 +351,14 @@ def busiest(S):
         facts.append(f'<p class="x r" style="--d:12"><b>{t}×</b> <span>your average day</span></p>')
     name, k = b.get('top_name'), _pos(b.get('top_count'))
     if name and k:
-        lead = 'All of them' if k >= n else f'{fmt_int(k)} of them'
-        size = _fit(name, 88, 8.4 if len(str(name)) < 16 else 6.6)
-        facts.append(f'<p class="w r" style="--d:14">{lead} with <b style="font-size:calc(var(--u)*{size})">{esc(name)}</b></p>')
-    pace = _num(b.get('per_waking_minute'))
-    if pace and pace >= 1:
-        p = f'{pace:.1f}'.removesuffix('.0')
-        facts.append(f'<p class="p r" style="--d:16">Awake for 16 hours? That’s {p} a minute.</p>')
+        in_group = b.get('top_kind') == 'group'
+        size = _fit_name(name, 48, 8.4)
+        facts.append(f'<div class="w r" style="--d:14">{avatar(S, name, photo=b.get("top_photo")) if in_group else avatar(S, name)}'
+                     f'<p>{"All" if k >= n else fmt_int(k)} {"in" if in_group else "with"} '
+                     f'<b style="font-size:max(1em,calc(var(--u)*{size}))">{esc(name)}</b></p></div>')
+    one, many = _pos(b.get('direct_count')), _pos(b.get('group_count'))
+    if one and many:
+        facts.append(nb(f'<p class="p r" style="--d:16">{fmt_int(one)} one-on-one, {fmt_int(many)} in groups.</p>'))
 
     size = _fit_line(c, 40, 17)
     # The weekday shares the bottom of the page with the count sticker, so it shrinks to what is left
@@ -312,14 +413,14 @@ def clock(S):
                  f'<path d="M26 3A18 18 0 1 0 37 27 15 15 0 0 1 26 3Z"/></svg>'
                  f'<p><b>{share * 100:.0f}%</b> landed between midnight and 4 AM.</p></div>')
     num, ap = fmt_hour(peak).split()
-    html = (f'<h2 class="r">Your day in messages</h2><div class="dial"><svg viewBox="0 0 200 200" role="img" '
+    html = (f'<div class="hd"><h2 class="r">Hour by hour</h2><p class="r" style="--d:1">Every message{_with_groups(S)}</p></div><div class="dial"><svg viewBox="0 0 200 200" role="img" '
             f'aria-label="Messages by hour of the day; the peak is {fmt_hour(peak)}">'
             f'{marks}<circle class="face" cx="100" cy="100" r="{r0 - 2}"/>'
             f'<path class="hand" style="--a:{peak * 15 + 7.5}deg" d="M96 100 98.6 70A1.6 1.6 0 0 1 101.4 70L104 100A4 4 0 0 1 96 100Z"/>'
             f'<circle class="pin" cx="100" cy="100" r="6"/></svg>'
             f'<span class="t0">12 AM</span><span class="t6">6 AM</span><span class="t12">Noon</span><span class="t18">6 PM</span></div>'
             f'<div class="peak{"" if night else " solo"}"><p class="at r" style="--d:8"><b>{num}</b><i>{ap}</i></p>'
-            f'<p class="why r" style="--d:10">Your peak hour.<br>{count(top, "message")}<span>, {fmt_hour(peak)} to {fmt_hour(peak + 1)}</span>.</p></div>{night}')
+            f'<p class="why r" style="--d:10">is your peak hour.<br>{count(top, "message")}<span>, {fmt_hour(peak)} to {fmt_hour(peak + 1)}</span>.</p></div>{night}')
     return _card(html, VIOLET, CREAM, LIME, 8000, f'You are busiest at {fmt_hour(peak)}')
 
 
@@ -350,21 +451,27 @@ def reply(S):
     notes = ''
     f = r.get('fastest') or {}
     if f.get('name') and _pos(f.get('sec')):
-        size = _fit(f['name'] + ':', 86, 9)
+        size = _fit(f['name'] + ':', 68, 9)
         # Only people with a fair share of your replies are in the running, so say so
-        notes += ('<p class="quick r" style="--d:14">Of the people you text a lot, you’re quickest with '
-                  f'<b style="font-size:min(1em,calc(var(--u)*{size}))">{esc(f["name"])}:</b> {_span_words(f["sec"])}.</p>')
+        long = ' lg' if _em(f['name']) > 7.5 else ''
+        after = _span_words(f['sec']).replace(' ', '\u00a0')
+        notes += (f'<div class="quick{long} r" style="--d:14">{avatar(S, f["name"])}<p>Of the people you text a lot, you’re quickest with '
+                  f'<b style="font-size:min(1em,calc(var(--u)*{size}))">{esc(f["name"])}:</b> {after}.</p></div>')
     counts = ''
     if _pos(r.get('you_n')) and _pos(r.get('them_n')):
         counts = f' of {count(r["you_n"], "reply", "replies")} from you and {fmt_int(r["them_n"])} from them'
     notes += f'<p class="fine r" style="--d:16">Typical = the median{counts}.</p>'
-    html = (f'<div class="col"><div class="hd"><p class="kick r">Typical reply time</p><h2><span class="ans">{head}</span><span class="ask" aria-hidden="true">Who’s faster to reply?</span></h2></div>'
+    html = (f'<div class="col"><div class="hd"><p class="kick r">{nb("Typical reply time, one-on-one")}</p><h2><span class="ans">{head}</span><span class="ask" aria-hidden="true">Who’s faster to reply?</span></h2></div>'
             f'<div class="lanes">{lane("you", "You", you)}{lane("them", "Them", them)}</div><div class="notes">{notes}</div></div>')
     return _card(html, TEAL, INK, CREAM, 8500,
                  f'Your typical reply takes {_span_words(you)}; theirs takes {_span_words(them)}')
 
 
 # ---------------------------------------------------------------- emoji
+
+# Round faces. Anything else can reach into the corners of its square, so it is drawn a little smaller.
+_FACE = re.compile('[\u2639\u263a\U0001F600-\U0001F644\U0001F910-\U0001F917\U0001F920-\U0001F92F\U0001F970-\U0001F97A\U0001F9D0]')
+
 
 def emoji(S):
     e = S.get('emoji') or {}
@@ -374,18 +481,19 @@ def emoji(S):
     top.sort(key=lambda t: -t[1])
     first, n = top[0]
     rest = top[1:5]
-    # Small copies that fall and land around the big one, clear of the words: x, y (% of the gap), size
-    spots = [(3, 6, 13), (24, 24, 8), (8, 47, 9), (33, 60, 14), (1, 80, 15), (23, 92, 9), (57, 96, 11), (84, 90, 14), (44, 86, 7)]
-    drops = ''.join(f'<i style="left:{x}%;top:{y}%;--z:{z};--i:{i};rotate:{(i * 47) % 60 - 30}deg">{esc(first)}</i>'
-                    for i, (x, y, z) in enumerate(spots))
+    # Small copies that fall and land clear of everything else: size, then x and y in % on a wide and on a tall card
+    face = len(first.rstrip('\ufe0f')) == 1 and bool(_FACE.match(first))
+    spots = [(11, 6, 56, 6, 37), (8, 17, 84, 4, 89), (13, 76, 3, 75, 3), (7, 59, 15, 55, 12), (8, 88, 87, 87, 90)]
+    drops = ''.join(f'<i style="--z:{z};--x:{x}%;--y:{y}%;--tx:{tx}%;--ty:{ty}%;--i:{i};rotate:{(i * 47) % 60 - 30}deg">{esc(first)}</i>'
+                    for i, (z, x, y, tx, ty) in enumerate(spots if face else spots[:4]))
     sent, texts = e.get('scope') == 'sent', e.get('unit') == 'texts'
     big = fmt_int(n)
     if texts:
-        line = plural(n, 'text') + ' had it.'
+        line = plural(n, 'text') + (' you sent' if sent else '') + ' had it' + _with_groups(S) + '.'
     else:
-        line = plural(n, 'time') + (' you sent it.' if sent else ' in your chats.')
+        line = plural(n, 'time') + (' you sent it' if sent else ' in your chats') + _with_groups(S) + '.'
     if rest and n >= 2 * rest[0][1]:
-        line += ' Nothing else came close.'
+        line += '<span> Nothing else came close.</span>'
     ranks = ''.join(f'<li class="r" style="--d:{9 + i}"><span class="em">{esc(x)}</span><b style="font-size:calc(var(--u)*{_fit_line(fmt_compact(k), 10.6, 6)})">{fmt_compact(k)}</b></li>'
                     for i, (x, k) in enumerate(rest))
     if ranks:
@@ -394,11 +502,11 @@ def emoji(S):
     foot = ''
     if tot and kinds and kinds > 1:
         foot = f'<p class="foot r" style="--d:14">{fmt_int(tot)} emoji{" sent" if sent else ""}, {fmt_int(kinds)} different ones.</p>'
-    html = (f'<div class="rain" aria-hidden="true">{drops}</div><h2 class="r">Your go-to emoji</h2>'
-            f'<div class="hero" role="img" aria-label="{esc(first)}"><span aria-hidden="true">{esc(first)}</span></div>'
-            f'<div class="low"><p class="cnt{" cm" if "," in big else ""} r" style="--d:4"><b style="font-size:calc(var(--u)*{_fit_line(big, 84, 40)})">'
+    html = (f'<div class="col"><div class="up"><div aria-hidden="true">{drops}</div><h2 class="r">Your go-to emoji</h2>'
+            f'<div class="hero{"" if face else " sq"}" role="img" aria-label="{esc(first)}"><span aria-hidden="true">{esc(first)}</span></div></div>'
+            f'<div class="low"><p class="cnt{" cm" if "," in big else ""} r" style="--d:4"><b style="--f:{_fit_line(big, 84, 40)}">'
             f'<span class="cu" data-to="{int(n)}">{big}</span></b></p><p class="ln r" style="--d:6">{line}</p>'
-            f'{ranks}{foot}</div>')
+            f'{ranks}{foot}</div></div>')
     return _card(html, PINK, INK, COBALT, 8000,
                  f'Your go-to emoji is {first}, ' + (f'in {count(n, "text")}' if texts else count(n, 'time')))
 
@@ -437,6 +545,7 @@ def phrases(S):
                 f'<span class="hb tl">{"<br>".join(esc(x) for x in lines)}</span><em>×{fmt_int(n)}</em></li>')
     head = 'You kept saying' if len(items) > 1 else 'You kept saying this'
     html = (f'<h2 class="r">{head}</h2><ol>{out}</ol>'
+            f'<p class="key r" style="--d:20">×{fmt_int(items[0][1])} = in {count(items[0][1], "text")} you sent{_with_groups(S)}</p>'
             f'<div class="typing" aria-hidden="true"><i></i><i></i><i></i></div>')
     return _card(html, CREAM, INK, COBALT, 9000, f'{head}: {items[0][0]}, in {count(items[0][1], "text")}')
 
@@ -498,6 +607,11 @@ _BEHIND = {
              '<path d="M228 128C254 10 352 4 342 78c-4 28-40 48-114 50Z" fill="#FF5A3C"/><path d="M228 134c76-4 110 26 92 60-18 32-78 20-92-60Z" fill="#FFC21A"/></g>'
              '<path class="ln" d="M140 70Q132 34 108 28M184 70q8-36 32-42"/><circle cx="106" cy="27" r="8"/><circle cx="218" cy="27" r="8"/>',
 }
+_BEHIND['crowd'] = (
+    '<g class="hop"><path d="M20 24h52a34 34 0 0 1 34 34v22a34 34 0 0 1-34 34H34q-12 12-34 14 12-10 10-24-24-8-24-30V58a34 34 0 0 1 34-34Z" fill="#FF5A3C"/>'
+    '<circle cx="30" cy="66" r="10" fill="#FFF3E0"/><circle cx="62" cy="66" r="10" fill="#FFF3E0"/><circle cx="33" cy="67" r="5"/><circle cx="65" cy="67" r="5"/></g>'
+    '<path d="M258 6h50a34 34 0 0 1 34 34v22q0 22-22 30-2 14 10 24-22-2-34-14h-38a34 34 0 0 1-34-34V40a34 34 0 0 1 34-34Z" fill="#FFC21A"/>'
+    '<circle cx="268" cy="46" r="10" fill="#FFF3E0"/><circle cx="300" cy="46" r="10" fill="#FFF3E0"/><circle cx="265" cy="48" r="5"/><circle cx="297" cy="48" r="5"/>')
 _FRONT = {
     'bolt': '<path d="M296 84 268 130h17l-9 38 34-50h-18l12-34Z" fill="#FFC21A" stroke="#0E0E10" stroke-width="6" stroke-linejoin="round"/>'
             '<path d="M84 92q78-34 156 0" fill="none" stroke="#FF5A3C" stroke-width="15"/>',
@@ -525,6 +639,7 @@ _LOOKS = {
     'rapid': ('ahead', 'open', 'run', 'run', 'speed', 'bolt'),
     'nightowl': ('sleepy', 'small', 'stand', 'down', 'moon', 'cap'),
     'butterfly': ('open', 'open', 'stand', 'down', 'wings', ''),
+    'group': ('happy', 'open', 'stand', 'down', 'crowd', ''),
     'onechat': ('happy', 'open', 'stand', 'hold', '', 'one'),
     'novelist': ('glasses', 'smile', 'stand', 'hold', '', 'pencil'),
     'brief': ('happy', 'smile', 'stand', 'hold', '', 'lolly'),
@@ -553,15 +668,17 @@ def persona(S):
     ev = [str(x) for x in (p.get('evidence') or []) if x][:3]
     proof = ''.join(f'<li class="r" style="--d:{9 + 2 * i}">{nb(esc(x))}</li>' for i, x in enumerate(ev))
     proof = f'<ul>{proof}</ul>' if proof else ''
-    html = (f'<svg class="burst" viewBox="0 0 200 200" aria-hidden="true"><polygon points="{_star(100, 100, 100, 82, 22)}"/></svg>'
-            f'<div class="fig">{_character(p.get("id"))}</div>'
+    if p.get('scope'):
+        proof += nb(f'<p class="fine r" style="--d:15">Based on {esc(p["scope"])}.</p>')
+    html = (f'<div class="col"><div class="art"><svg class="burst" viewBox="0 0 200 200" aria-hidden="true"><polygon points="{_star(100, 100, 100, 82, 22)}"/></svg>'
+            f'<div class="fig">{_character(p.get("id"))}</div></div>'
             f'<div class="low"><h2 class="r" style="--d:4" aria-label="{esc(title)}"><i>{lead}</i>'
-            f'<b style="font-size:calc(var(--u)*{size})">{esc(main)}</b></h2>{line}{proof}</div>')
+            f'<b style="font-size:calc(var(--u)*{size})">{esc(main)}</b></h2>{line}{proof}</div></div>')
     # bare: the starburst reaches up behind the header, where a fade would smudge it
     return {**_card(html, LIME, INK, PINK, 8500, f'Your texting type: {title}'), 'bare': True}
 
 
-CARDS = {'total': total, 'split': split, 'busiest': busiest, 'clock': clock,
+CARDS = {'total': total, 'split': split, 'groups': groups, 'busiest': busiest, 'clock': clock,
          'reply': reply, 'emoji': emoji, 'phrases': phrases, 'persona': persona}
 
 
@@ -571,8 +688,11 @@ CARDS = {'total': total, 'split': split, 'busiest': busiest, 'clock': clock,
 _ALL = ':is(' + ','.join(f'#c-{k}' for k in CARDS) + ')'
 
 CSS = r"""
-ALL{--u:min(1cqw,.6cqh);--body:clamp(15px,4.3cqw,25px);--top:64px;--px:6cqw;line-height:1.3}
-ALL>*{font-size:var(--body)}
+/* --u is worked out again inside every container; --hu keeps the size it has on the card, for boxes that are containers themselves */
+@property --hu{syntax:"<length>";inherits:true;initial-value:0px}
+ALL{container-name:habit;--u:min(1cqw,.6cqh);--hu:var(--u);--body:clamp(15px,4.3cqw,25px);--top:64px;--px:6cqw;line-height:1.3}
+ALL>*{font-size:var(--body);font-weight:500}
+ALL .hd p{font-weight:600}
 ALL :is(h2,b){font-family:var(--display,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif);font-weight:900;letter-spacing:-.045em}
 ALL p b{letter-spacing:-.03em}
 ALL h2{line-height:.92;text-wrap:balance}
@@ -591,16 +711,15 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 /* total */
 #c-total .top{position:absolute;left:4cqw;right:0;top:var(--top)}
 #c-total .kick{font-weight:700;padding-left:1cqw;line-height:1.2}
-#c-total h2{--s:1.02;--fs:calc(var(--u)*44.5);margin-top:calc(var(--u)*4)}
-@container (max-aspect-ratio:52/100){#c-total h2{--s:1.36}}
+#c-total h2{--s:.9;--fs:calc(var(--u)*44.5);margin-top:calc(var(--u)*4)}
 #c-total h2.g1{--fs:calc(var(--u)*48)}
-#c-total h2.g3{--s:.7}
-#c-total h2.g4{--s:.56}
-#c-total .plus h2{--s:.9} /* shorter digits, for the line below them */
-#c-total .plus h2.g3{--s:.6}
-#c-total .plus h2.g4{--s:.48}
-@container (max-aspect-ratio:52/100){#c-total .plus h2.g2{--s:1.3}#c-total h2.g3,#c-total .plus h2.g3{--s:1}#c-total .plus h2.g1{--s:1.36}}
+#c-total h2.g3{--s:.6}
+#c-total h2.g4{--s:.48}
+#c-total h2.g1.w{--s:1.25}
+@container (max-aspect-ratio:52/100){#c-total h2{--s:1.5}#c-total h2.g1{--s:1.6}#c-total h2.g3{--s:1.04}#c-total h2.g4{--s:.8}#c-total h2.g1.w{--s:2.1}}
 #c-total .row{display:flex;height:calc(var(--fs)*.775*var(--s));font-size:var(--fs);transform:scaleY(var(--s));transform-origin:0 0;letter-spacing:0;line-height:.8}
+#c-total .w4{--s4:calc(var(--s)*1.435);--f4:calc(var(--u)*31);height:calc(var(--f4)*.775*var(--s4));font-size:var(--f4);transform:scaleY(var(--s4))} /* four digits, as tall as a line of three */
+#c-total .w4 .com{height:.2em}
 #c-total .dg{position:relative;width:.632em;height:.8em;clip-path:inset(-.03em -.05em);flex:none}
 #c-total .st{position:absolute;left:0;right:0;bottom:-.1em}
 #c-total .st i{display:block;height:1em;padding:.1em 0;font-style:normal;text-align:center;font-variant-numeric:tabular-nums}
@@ -608,22 +727,32 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 @keyframes h-roll{from{translate:0 calc(var(--k)*1em)}}
 #c-total .com{width:.185em;height:.27em;margin:.575em 0 0 .02em;fill:var(--accent);overflow:visible}
 #c-total.is-active .com{animation:h-pop .5s 1.9s both;transform-origin:50% 0}
-#c-total .more{padding-left:1cqw;margin-top:calc(var(--u)*1.6);font-weight:700;line-height:1.2}
+#c-total .pace{padding-left:1cqw;margin-top:calc(var(--u)*1.6);font-weight:700;font-size:calc(var(--body)*1.12);line-height:1.2}
 #c-total .msgs{display:block;font-size:calc(var(--u)*20.2);line-height:1;letter-spacing:-.05em;margin-top:calc(var(--u)*1)}
-#c-total .beat{position:absolute;right:0;bottom:0;left:14cqw;background:var(--ink);color:var(--bg);border-radius:calc(var(--u)*11) 0 0 0;padding:calc(var(--u)*5) 6cqw calc(var(--u)*7) calc(var(--u)*8)}
-#c-total.is-active .beat{animation:h-up .7s cubic-bezier(.2,1.2,.3,1) 2.3s both}
-#c-total .big{display:flex;align-items:flex-end;gap:calc(var(--u)*2.5)}
-#c-total .big b{line-height:.78;letter-spacing:-.05em}
-#c-total .big :is(b,span){flex:none;white-space:nowrap}
-#c-total .big span{font-weight:800;font-size:calc(var(--u)*9);line-height:.86;letter-spacing:-.03em}
-#c-total .sm{margin-top:calc(var(--u)*4);font-weight:600}
+/* one bar along the bottom edge: one-on-one and groups, side by side and to scale */
+#c-total .mix{position:absolute;left:0;right:0;bottom:0;height:calc(var(--u)*34);display:flex}
+@container (max-aspect-ratio:52/100){#c-total .mix{height:calc(var(--u)*41)}}
+#c-total .mix.slim{height:calc(var(--u)*27)}
+#c-total .mx{position:relative;flex:0 1 calc(1%*var(--w,100));display:flex;align-items:center;padding:0 calc(var(--u)*4) 0 calc(var(--u)*5)}
+#c-total .sl{padding:0 calc(var(--u)*1.4) 0 calc(var(--u)*3.6)}
+#c-total .one{background:var(--ink);color:var(--bg)}
+#c-total .grp{background:var(--accent);color:#FFF3E0}
+#c-total .all{flex-basis:100%;background:var(--ink);color:var(--bg)}
+#c-total .mx b{display:block;font-size:calc(var(--u)*var(--f));line-height:.9;white-space:nowrap}
+#c-total .mx span{display:block;font-weight:700;margin-top:.35em;line-height:1.05;white-space:nowrap}
+#c-total .out{padding:0;flex-shrink:0;min-width:3px}
+#c-total .out p{position:absolute;bottom:calc(100% + var(--u)*3);color:var(--ink)}
+#c-total .grp.out p{right:calc(var(--u)*5);text-align:right}
+#c-total .one.out p{left:calc(var(--u)*5)}
+#c-total.is-active .mx{animation:h-up .7s cubic-bezier(.2,1.1,.3,1) 2.2s both}
+#c-total.is-active .grp{animation-delay:2.45s}
 
 /* split */
 #c-split .hd{position:absolute;left:var(--px);right:var(--px);top:var(--top)}
 #c-split h2{font-size:calc(var(--u)*10)}
 #c-split .hd p{margin-top:.35em}
-#c-split .balls{--D:calc(var(--u)*78);position:absolute;left:0;right:0;top:calc(var(--top) + var(--u)*27.5);height:calc(var(--u)*95)}
-@container (max-aspect-ratio:52/100){#c-split .balls{--D:calc(var(--u)*92);height:calc(var(--u)*124);top:calc(var(--top) + var(--u)*28)}}
+#c-split .balls{--D:calc(var(--u)*71);position:absolute;left:0;right:0;top:calc(var(--top) + var(--u)*28.5);height:calc(var(--u)*83)}
+@container (max-aspect-ratio:52/100){#c-split .balls{--D:calc(var(--u)*90);height:calc(var(--u)*123);top:calc(var(--top) + var(--u)*28)}}
 #c-split .ball{position:absolute;width:calc(var(--D)*var(--d));height:calc(var(--D)*var(--d));display:grid;place-items:center;text-align:center}
 #c-split .ball svg{position:absolute;inset:0;overflow:visible}
 #c-split .ball p{position:relative;line-height:1.1;font-weight:700}
@@ -653,9 +782,39 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 #c-split .books u{position:absolute;left:0;right:0;bottom:0;height:var(--p);background:var(--b)}
 #c-split.is-active .books i{animation:h-up .5s cubic-bezier(.2,1.3,.4,1) calc(1.9s + var(--i)*.09s) both}
 
+/* groups */
+#c-groups .col{position:absolute;left:0;right:0;top:var(--top);bottom:calc(var(--u)*6);display:flex;flex-direction:column}
+#c-groups .hd{padding:0 var(--px)}
+#c-groups h2{font-size:calc(var(--u)*15.4);letter-spacing:-.055em;line-height:.9;white-space:nowrap}
+#c-groups h2 .n{color:var(--accent)}
+#c-groups .hd p{margin-top:.6em;font-weight:600;line-height:1.2}
+#c-groups .list{flex:1;min-height:0;container-type:size;margin:calc(var(--u)*5) 0}
+#c-groups ol{--sum:var(--all);--gap:calc(var(--hu)*2.4);--D:min(var(--most,34cqw),calc((100cqh - var(--gap)*(var(--n) - 1))/var(--sum)));height:100%;display:flex;flex-direction:column;justify-content:center;gap:var(--gap);padding:0 var(--px)}
+@container (max-height:270px){#c-groups ol.n5{--sum:var(--four);--n:4!important}#c-groups .n5 li:nth-child(5){display:none}} /* four that can be read beat five that cannot */
+#c-groups li{display:flex;align-items:center;gap:calc(var(--hu)*3.6);min-height:0}
+#c-groups .pic{flex:0 0 var(--D);display:grid;place-items:center}
+#c-groups .pic .av{width:calc(var(--D)*var(--r))}
+#c-groups .tx{min-width:0;flex:1}
+#c-groups .nm{text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:clamp(max(16px,var(--body)),calc(var(--D)*var(--r)*.29),calc(var(--hu)*var(--f)));line-height:1.02;letter-spacing:-.035em;padding-bottom:.08em}
+#c-groups .tx p{display:flex;flex-wrap:wrap;column-gap:.7em;line-height:1.15;margin-top:.15em}
+#c-groups .tx p span{white-space:nowrap}
+#c-groups .tx p span+span{font-weight:500}
+#c-groups :is(.n2,.n3){--most:40cqw}
+#c-groups ol.n1{--D:min(74cqw,calc(100cqh - var(--hu)*26))}
+#c-groups .n1 li{flex-direction:column;align-items:flex-start}
+#c-groups .n1 :is(.pic,.tx){flex:none}
+#c-groups .n1 .nm{font-size:calc(var(--hu)*var(--f))}
+#c-groups .loud{--av:calc(var(--u)*16);display:flex;align-items:flex-end;gap:calc(var(--u)*4.2);padding:0 var(--px)}
+#c-groups .say{--t:calc(var(--u)*7);position:relative;background:#FF9BD2;color:#0E0E10;border-radius:calc(var(--u)*6) calc(var(--u)*6) calc(var(--u)*6) calc(var(--t)*.3);padding:calc(var(--u)*2.8) calc(var(--u)*4.6) calc(var(--u)*3.2);line-height:1.15;font-weight:600}
+#c-groups .say b{display:block;line-height:1}
+#c-groups .say::after{content:"";position:absolute;left:calc(var(--t)*-.42);bottom:0;width:var(--t);height:var(--t);background:inherit;clip-path:TAIL;scale:-1 1}
+#c-groups.is-active .pic .av{animation:h-pop .6s cubic-bezier(.3,1.3,.5,1) calc(.5s + var(--i)*.16s) both}
+#c-groups.is-active .tx{animation:h-fade .4s calc(.75s + var(--i)*.16s) both}
+#c-groups.is-active .loud{animation:h-pop .6s cubic-bezier(.3,1.3,.5,1) 1.9s both;transform-origin:0 100%}
+
 /* busiest */
 #c-busiest h2{position:absolute;left:var(--px);right:var(--px);top:var(--top);font-size:calc(var(--u)*11)}
-#c-busiest .cal{--ph:calc(var(--u)*92);position:absolute;left:calc(50cqw - var(--u)*42);top:calc(var(--top) + var(--u)*18);width:calc(var(--u)*78);height:var(--ph)}
+#c-busiest .cal{--ph:calc(var(--u)*82);position:absolute;left:calc(50cqw - var(--u)*42);top:calc(var(--top) + var(--u)*18);width:calc(var(--u)*78);height:var(--ph)}
 @container (max-aspect-ratio:52/100){#c-busiest .cal{--ph:calc(var(--u)*128)}}
 #c-busiest .page{position:absolute;inset:0;background:#FFF3E0;color:#0E0E10;rotate:-4deg;display:flex;flex-direction:column;overflow:hidden;clip-path:TORN}
 #c-busiest .back{background:#FF9BD2;rotate:3deg}
@@ -663,6 +822,7 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 #c-busiest .day{flex:1;display:grid;place-items:center;min-height:0;padding-bottom:calc(var(--u)*8)} /* the count sticker sits at the bottom */
 #c-busiest .day b{font-size:calc(var(--u)*56);line-height:.74;letter-spacing:-.06em;transform:scaleY(1.22)}
 @container (max-aspect-ratio:52/100){#c-busiest .day b{transform:scaleY(1.95)}}
+@container (min-aspect-ratio:52/100){#c-busiest .day b{transform:scaleY(1.05)}}
 #c-busiest .wk{padding:0 calc(var(--u)*5) calc(var(--u)*4);font-weight:800;line-height:1;letter-spacing:-.02em}
 #c-busiest .old{opacity:0}
 #c-busiest.is-active .old{animation:h-tear 1.15s cubic-bezier(.5,0,.8,.5) .55s both}
@@ -673,14 +833,16 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 #c-busiest .facts{position:absolute;left:var(--px);right:var(--px);bottom:calc(var(--u)*6)}
 #c-busiest .x b{font-size:calc(var(--u)*15);color:var(--accent);line-height:.9}
 #c-busiest .x{font-weight:700}
-#c-busiest .w{margin-top:.35em;line-height:1.12}
-#c-busiest .p{margin-top:.5em;display:none}
-@container (max-aspect-ratio:52/100){#c-busiest .p{display:block}}
+#c-busiest .w{--av:calc(var(--u)*14);display:flex;align-items:center;gap:calc(var(--u)*3);margin-top:.5em;line-height:1.05;font-weight:600}
+#c-busiest .w p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-bottom:.1em}
+#c-busiest .p{margin-top:.6em}
 
 /* clock */
-#c-clock h2{position:absolute;left:var(--px);right:var(--px);top:var(--top);font-size:calc(var(--u)*8.4)}
-#c-clock .dial{--w:calc(var(--u)*82);position:absolute;left:50%;top:calc(var(--top) + var(--u)*18);width:var(--w);height:var(--w);margin-left:calc(var(--w)/-2)}
-@container (max-aspect-ratio:52/100){#c-clock .dial{top:calc(var(--top) + var(--u)*22)}}
+#c-clock .hd{position:absolute;left:var(--px);right:var(--px);top:var(--top)}
+#c-clock h2{font-size:calc(var(--u)*10.6)}
+#c-clock .hd p{margin-top:.35em}
+#c-clock .dial{--w:min(calc(var(--u)*82),calc(100cqh - var(--top) - var(--u)*83));position:absolute;left:50%;top:calc(var(--top) + var(--u)*25.5);width:var(--w);height:var(--w);margin-left:calc(var(--w)/-2)}
+@container (max-aspect-ratio:52/100){#c-clock h2{font-size:calc(var(--u)*13.6)}#c-clock .dial{--w:calc(var(--u)*82);top:calc(var(--top) + var(--u)*30)}}
 #c-clock .dial svg{width:100%;height:100%;overflow:visible}
 #c-clock .dial span{position:absolute;font-weight:700;line-height:1;white-space:nowrap}
 #c-clock .t0{left:50%;bottom:calc(100% + var(--u)*1.6);translate:-50% 0}
@@ -745,29 +907,35 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 #c-reply.is-active .flag{animation:h-pop .5s cubic-bezier(.3,1.5,.5,1) calc(.8s + var(--w)*2s) both}
 #c-reply .who .flag{position:static;display:inline-block;margin-left:.6em;vertical-align:middle}
 #c-reply .notes{margin-top:auto}
-#c-reply .quick{font-size:calc(var(--body)*1.18);line-height:1.15;font-weight:600}
+#c-reply .quick{--av:calc(var(--u)*16);display:flex;align-items:center;gap:calc(var(--u)*3.4);font-size:calc(var(--body)*1.18);line-height:1.15;font-weight:600}
+#c-reply .lg{font-size:var(--body)}
+#c-reply .lg p{text-wrap:wrap}
 #c-reply .fine{margin-top:.7em;line-height:1.25}
 
 /* emoji */
-#c-emoji .rain{position:absolute;left:4cqw;right:2cqw;top:calc(var(--top) + var(--u)*40);bottom:47cqh}
-@container (max-aspect-ratio:52/100){#c-emoji .rain{bottom:36cqh}}
-#c-emoji .rain i{position:absolute;font-style:normal;line-height:1;font-size:calc(var(--u)*var(--z))}
-#c-emoji.is-active .rain i{animation:h-rain .8s cubic-bezier(.3,1.25,.5,1) calc(.9s + var(--i)*.17s) both,h-float 3.6s ease-in-out calc(2s + var(--i)*.3s) infinite}
-@keyframes h-rain{from{translate:0 -90cqh}}
+#c-emoji .col{position:absolute;left:0;right:0;top:var(--top);bottom:calc(var(--u)*6);display:flex;flex-direction:column;gap:calc(var(--u)*3)}
+#c-emoji .up{flex:1;min-height:0;position:relative;container-type:size}
+#c-emoji .up i{position:absolute;left:var(--x);top:var(--y);font-style:normal;line-height:1;font-size:calc(var(--hu)*var(--z))}
+@container habit (max-aspect-ratio:52/100){#c-emoji .low b{--big:40}#c-emoji .up{--hang:32}#c-emoji .up i{left:var(--tx);top:var(--ty)}}
+#c-emoji.is-active .up i{animation:h-rain .8s cubic-bezier(.3,1.25,.5,1) calc(.9s + var(--i)*.17s) both,h-float 3.6s ease-in-out calc(2s + var(--i)*.3s) infinite}
+@keyframes h-rain{from{translate:0 calc(-110cqh - 110px)}}
 @keyframes h-float{50%{translate:0 14%}}
-#c-emoji h2{position:absolute;z-index:1;left:var(--px);top:var(--top);width:calc(var(--u)*36);font-size:calc(var(--u)*12.6)}
-#c-emoji .hero{position:absolute;right:calc(var(--u)*-21);top:calc(var(--top) + var(--u)*11);font-size:calc(var(--u)*78);line-height:1}
-@container (max-aspect-ratio:52/100){#c-emoji .hero{font-size:calc(var(--u)*94);top:calc(var(--top) + var(--u)*16)}}
-#c-emoji .hero span{display:block;rotate:12deg;filter:blur(calc(var(--u)*.2)); /* emoji are small bitmaps: this hides the stair steps */
+#c-emoji h2{position:absolute;z-index:1;left:var(--px);top:0;width:calc(var(--hu)*36);font-size:calc(var(--hu)*12.6)}
+/* as big as the space under the heading allows */
+#c-emoji .hero{position:absolute;right:2cqw;bottom:0;font-size:min(calc(100cqh - var(--hu)*var(--hang,22)),90cqw);line-height:1}
+#c-emoji .sq span{font-size:.82em;translate:-6% -4%}
+#c-emoji .hero span{display:block;rotate:12deg;filter:blur(calc(var(--hu)*.2)); /* emoji are small bitmaps: this hides the stair steps */
   clip-path:polygon(-30% -30%,130% -30%,130% 130%,5% 130%,5% 104%,-5% 90%,-30% 90%)} /* and this a stray dot in the corner of Apple's */
 #c-emoji.is-active .hero{animation:h-drop .9s cubic-bezier(.25,1.3,.4,1) .15s both}
 @keyframes h-drop{from{translate:20% -130%;rotate:60deg}}
 #c-emoji.is-active .hero span{animation:h-nod 3.4s ease-in-out 1.1s infinite}
 @keyframes h-nod{50%{rotate:2deg;translate:-2% 2%}}
-#c-emoji .low{position:absolute;left:var(--px);right:var(--px);bottom:calc(var(--u)*6)}
-#c-emoji .cnt b{line-height:.76;letter-spacing:-.07em;display:block}
+#c-emoji .low{padding:0 var(--px)}
+#c-emoji .cnt b{font-size:calc(var(--u)*min(var(--f),var(--big,31)));line-height:.76;letter-spacing:-.07em;display:block}
 #c-emoji .cm{padding-bottom:calc(var(--u)*3)} /* room for the comma */
 #c-emoji .ln{font-weight:700;margin-top:.75em;line-height:1.15}
+#c-emoji .ln span{display:none}
+@container (max-aspect-ratio:52/100){#c-emoji .ln span{display:block}}
 #c-emoji ol{display:flex;margin-top:calc(var(--u)*4);background:var(--ink);color:var(--bg);border-radius:calc(var(--u)*7);padding:calc(var(--u)*3) calc(var(--u)*2)}
 #c-emoji li{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:calc(var(--u)*1.4)}
 #c-emoji .em{font-size:calc(var(--u)*7.8);line-height:1}
@@ -775,18 +943,19 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 #c-emoji .foot{margin-top:calc(var(--u)*3)}
 
 /* phrases */
-#c-phrases ol{--k:.95;position:absolute;right:calc(var(--px) + var(--u)*1.5);left:4cqw;top:calc(var(--top) + var(--u)*14);bottom:calc(var(--u)*16);display:flex;flex-direction:column;align-items:flex-end;justify-content:space-evenly}
+#c-phrases ol{--k:.95;position:absolute;right:calc(var(--px) + var(--u)*1.5);left:4cqw;top:calc(var(--top) + var(--u)*16);bottom:calc(var(--u)*17);display:flex;flex-direction:column;align-items:flex-end;justify-content:space-evenly}
 @container (max-aspect-ratio:52/100){#c-phrases ol{--k:1.28}}
-#c-phrases h2{position:absolute;left:var(--px);top:var(--top);font-size:calc(var(--u)*10)}
+#c-phrases h2{position:absolute;left:var(--px);top:var(--top);font-size:calc(var(--u)*11)}
 #c-phrases li{position:relative}
 #c-phrases .hb{--t:.82em;display:block;position:relative;background:var(--bb);color:var(--bf);font-weight:800;letter-spacing:-.035em;font-size:calc(var(--u)*var(--f)*var(--k));line-height:.98;border-radius:min(.92em,calc(var(--u)*9));padding:.36em .58em .46em;white-space:nowrap}
 #c-phrases .b0{--ff:min(var(--f),17.5)}
-@container (max-aspect-ratio:52/100){#c-phrases .b0{--ff:var(--f)}}
+@container (max-aspect-ratio:52/100){#c-phrases .b0{--ff:min(var(--f),21.5)}}
 #c-phrases .b0 .hb{--t:.62em;font-size:calc(var(--u)*var(--ff))}
-#c-phrases li em{position:absolute;right:calc(100% - var(--u)*min(3.4,var(--f)*.36));white-space:nowrap;top:calc(var(--u)*-4);background:var(--cb);color:var(--cf);font-style:normal;font-weight:900;font-size:max(15px,calc(var(--u)*5));line-height:1;letter-spacing:-.02em;padding:.42em .55em;border-radius:1em;box-shadow:0 0 0 calc(var(--u)*.8) var(--bg)}
-#c-phrases .b0 em{right:auto;top:auto;left:calc(var(--u)*-6);bottom:calc(100% - var(--u)*(1 + var(--ff)*.36));font-size:calc(var(--u)*7.4)}
+#c-phrases li em{position:absolute;right:calc(100% - var(--u)*min(3.4,var(--f)*.36));white-space:nowrap;top:calc(var(--u)*-2.4);background:var(--cb);color:var(--cf);font-style:normal;font-weight:900;font-size:max(15px,calc(var(--u)*5));line-height:1;letter-spacing:-.02em;padding:.42em .55em;border-radius:1em;box-shadow:0 0 0 calc(var(--u)*.8) var(--bg)}
+#c-phrases .b0 em{right:auto;top:auto;left:calc(var(--u)*-6);bottom:calc(100% - var(--u)*(var(--ff)*.36 - .5));font-size:calc(var(--u)*7.4)}
 #c-phrases.is-active li{animation:h-pop .5s cubic-bezier(.3,1.4,.5,1) calc(.5s + var(--i)*.62s) both;transform-origin:100% 100%}
 #c-phrases.is-active .b0{transform-origin:100% 0} /* grows downward, away from the heading */
+#c-phrases .key{position:absolute;left:var(--px);bottom:calc(var(--u)*6);width:58cqw;line-height:1.2}
 #c-phrases .typing{position:absolute;right:calc(var(--px) + var(--u)*1.5);bottom:calc(var(--u)*6);background:#0E0E1022;border-radius:calc(var(--u)*6);padding:calc(var(--u)*3.4) calc(var(--u)*4.4);display:flex;gap:calc(var(--u)*1.7)}
 #c-phrases .typing i{width:calc(var(--u)*2.6);height:calc(var(--u)*2.6);border-radius:50%;background:var(--ink)}
 #c-phrases.is-active .typing{animation:h-fade .4s 3.8s both}
@@ -796,13 +965,12 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 @keyframes h-dot{40%{translate:0 -60%}70%{translate:0 0}}
 
 /* persona */
-#c-persona .burst{position:absolute;width:calc(var(--u)*108);left:calc(50cqw - var(--u)*54);top:calc(var(--top) - var(--u)*17);fill:var(--accent)}
-@container (max-aspect-ratio:52/100){#c-persona .burst{width:calc(var(--u)*122);left:calc(50cqw - var(--u)*61);top:calc(var(--top) - var(--u)*2)}}
+#c-persona .col{position:absolute;left:0;right:0;top:48px;bottom:calc(var(--u)*6);display:flex;flex-direction:column;gap:calc(var(--u)*2)}
+#c-persona .art{flex:1;min-height:0;container-type:size;display:grid;place-items:center}
+#c-persona .burst{grid-area:1/1;width:min(100cqh,98cqw);fill:var(--accent)}
 #c-persona.is-active .burst{animation:h-turn 60s linear infinite}
-#c-persona .fig{position:absolute;left:0;right:0;top:calc(var(--top) + var(--u)*3)}
-@container (max-aspect-ratio:52/100){#c-persona .fig{top:calc(var(--top) + var(--u)*20)}}
-#c-persona .who{display:block;width:calc(var(--u)*70);margin:0 auto;overflow:visible;fill:#0E0E10}
-@container (max-aspect-ratio:52/100){#c-persona .who{width:calc(var(--u)*96)}}
+#c-persona .fig{grid-area:1/1}
+#c-persona .who{display:block;width:min(80cqh,78cqw);overflow:visible;fill:#0E0E10}
 #c-persona :is(.lb,.ln){fill:none;stroke:#0E0E10;stroke-width:12;stroke-linecap:round;stroke-linejoin:round}
 #c-persona .ln{stroke-width:8}
 #c-persona.is-active .fig{animation:h-pop .8s cubic-bezier(.3,1.4,.5,1) .15s both;transform-origin:50% 90%}
@@ -817,13 +985,15 @@ ALL .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(5
 #c-persona .flap{transform-origin:162px 130px}
 #c-persona.is-active .flap{animation:h-flap .9s ease-in-out infinite}
 @keyframes h-flap{50%{scale:.72 1}}
-#c-persona .low{position:absolute;left:var(--px);right:var(--px);bottom:calc(var(--u)*6)}
+#c-persona .low{padding:0 var(--px)}
 #c-persona h2{letter-spacing:-.055em}
 #c-persona h2 i{display:block;font-style:normal;font-weight:900;font-size:calc(var(--u)*8);line-height:1.1;letter-spacing:-.04em}
 #c-persona h2 b{display:block;line-height:.84;letter-spacing:-.06em}
 #c-persona .line{margin-top:.7em;font-weight:700;font-size:calc(var(--body)*1.1);line-height:1.2}
+#c-persona .fine{margin-top:.8em;line-height:1.2}
 #c-persona ul{display:flex;flex-wrap:wrap;gap:calc(var(--u)*1.6);margin-top:.7em}
-#c-persona li{background:var(--ink);color:var(--bg);font-weight:700;line-height:1.1;padding:.45em .75em;border-radius:1.1em 1.1em 1.1em .25em}
+@container (min-aspect-ratio:52/100){#c-persona li:nth-child(3){display:none}}
+#c-persona li{background:var(--ink);color:var(--bg);font-weight:700;font-size:max(15px,.93em);line-height:1.1;padding:.45em .75em;border-radius:1.1em 1.1em 1.1em .25em}
 """.replace('ALL', _ALL).replace('TORN', _torn()).replace('TAIL', _tail())
 
 JS = ''

@@ -5,6 +5,5 @@ numpy>=1.22,<3
 pandas>=2.0,<4
 pyarrow>=14
 scikit-learn>=1.2,<2
-plotly>=5.19,<8
 nltk>=3.8.1,<4
 emoji>=2.8,<3

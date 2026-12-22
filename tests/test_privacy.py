@@ -35,8 +35,8 @@ def texts():
 
 PHONE = re.compile(r"(?<![\w.#-])(?:\+\d[\d ().-]{7,17}\d|\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4})(?![\w-])")
 # Fiction and documentation numbers: US/Canada 555-01xx and area code 555; UK 07700 900xxx; the drama
-# ranges of Australia, France, Germany and Sweden; and all nines
-FICTION = re.compile(r"1?\d{3}55501\d\d|1?555\d{7}|(?:44)?0?7700900\d{3}|1?7700900\d{3}|61491570\d{3}|336399800\d\d|49171392\d{4,5}|467017406\d\d|4?7?9{8}")
+# ranges of Australia, France, Germany and Sweden; all nines; and 555-01xx behind a Russian prefix
+FICTION = re.compile(r"1?\d{3}55501\d\d|1?555\d{7}|(?:44)?0?7700900\d{3}|1?7700900\d{3}|61491570\d{3}|336399800\d\d|49171392\d{4,5}|467017406\d\d|4?7?9{8}|[78]\d{3}55501\d\d")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]*[A-Za-z]")
 EMAIL_OK = re.compile(r"@(?:[\w-]+\.)*example\.(?:com|org|net)$|^noreply@|^git@|@\dx\.|@(?:users\.noreply\.)?github\.com$", re.I)
 
@@ -153,8 +153,7 @@ def test_the_report_loads_nothing_from_the_internet(ran):
     for name in ("demo_all", "demo_2026"):
         run = ran[name].ok()
         for page in run.output.glob("*.html"):
-            # Plotly's bundle is inlined; what it could load (maps) is never used by these charts
-            html = re.sub(r"<script[^>]*>/\*\*?\s*\*?\s*plotly\.js.*?</script>", "", page.read_text(encoding="utf-8"), flags=re.S)
+            html = page.read_text(encoding="utf-8")
             remote = [m for m in REMOTE.findall(html) if 'href="https://' not in m]
             assert not remote, (page.name, remote[:5])
 

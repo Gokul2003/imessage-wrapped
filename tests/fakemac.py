@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import plistlib
 import random
 import re
 import sqlite3
 import statistics
+import sys
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -37,6 +39,9 @@ COCOA_EPOCH = 978307200          # 2001-01-01 00:00:00 UTC
 OBJ = "\ufffc"                   # where an attachment sits inside a message
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 COUNTED = "counted"
+# message_summary_info of an edited message and of an unsent one ('rp': the parts that were taken back)
+EDITED = plistlib.dumps({"amc": 1, "ec": {"0": []}, "ust": True}, fmt=plistlib.FMT_BINARY)
+UNSENT = plistlib.dumps({"amc": 1, "otr": {"0": {"le": 9, "lo": 0}}, "rp": [0], "ust": True}, fmt=plistlib.FMT_BINARY)
 
 
 # --------------------------------------------------------------------------------------------
@@ -263,6 +268,7 @@ class FakeMac:
         self._handles, self._chats, self._messages = {}, [], []
         self._cmj, self._chj, self._attachments = [], [], []
         self._used = defaultdict(set)
+        self._said = defaultdict(list)          # (conversation, sender, text) -> [(when, service)]
         if me_card:
             self.cards.append(dict(first="Riley", last="Example", nickname=None, org=None,
                                    phones=[me_phone], emails=[me_email], source=0, me=True))
@@ -272,8 +278,8 @@ class FakeMac:
         return datetime(y, mo, d, h, mi, s, us, tzinfo=self.tz, fold=fold)
 
     # -- address book -------------------------------------------------------------------------
-    def card(self, first=None, last=None, phones=(), emails=(), nickname=None, org=None, source=0):
-        self.cards.append(dict(first=first, last=last, nickname=nickname, org=org,
+    def card(self, first=None, last=None, phones=(), emails=(), nickname=None, org=None, source=0, suffix=None):
+        self.cards.append(dict(first=first, last=last, nickname=nickname, org=org, suffix=suffix,
                                phones=list(phones), emails=list(emails), source=source, me=False))
 
     def saved(self, first, last, handle, card_phone=None, more_handles=(), source=0):
@@ -409,7 +415,12 @@ class FakeMac:
         self.rows.append(ledger)
         if convo is not None and fate == COUNTED:
             self._used[convo.key].add(int(utc))
+            self._said[convo.key, sender, text].append((utc, service))
         return ledger
+
+    def _repeats(self, convo, sender, text, utc, service):
+        """Whether these words were said within the hour on another service, which is what a re-send looks like."""
+        return any(abs(utc - t) <= 3700 and other != service for t, other in self._said[convo.key, sender, text])
 
     def _free(self, convo, at):
         """Move forward until no message of this conversation is within two seconds."""
@@ -438,6 +449,8 @@ class FakeMac:
                 at = self._free(convo, at)
                 if at >= self.now:
                     break
+                if self._repeats(convo, who, text, at.timestamp(), service):
+                    continue
                 self.send(convo, who, at, text, n_words, emo, service=service, via=via, tag=tag,
                           how=("both", "blob", "blob", "blob", "text")[self.rng.randrange(5)])
                 made += 1
@@ -536,7 +549,8 @@ class FakeMac:
         out["words_sent"] = sum(r.words for r in mine)
         emo = Counter(e for r in mine for e in r.emojis)
         out["emojis_sent"] = dict(emo)
-        out["top_emoji"] = [{"emoji": e, "count": emo[e]} for e in winners(emo)[0]]
+        out["emoji_texts"] = dict(Counter(e for r in mine for e in set(r.emojis)))
+        out["top_emoji"] = [{"emoji": e, "count": emo[e], "texts": out["emoji_texts"][e]} for e in winners(out["emoji_texts"])[0]]
         out["years"] = {str(y): split([r for r in rows if r.local.year == y]) for y in sorted({r.local.year for r in rows})}
 
         # Replies: the previous message with that person came from the other side less than a day ago
@@ -575,16 +589,8 @@ class FakeMac:
                 names, n = winners(c)
                 out["monthly_top"][m] = {"names": names, "count": n}
 
-        # Left out, by reason; a row joined to two chats is one duplicate
-        gone, extra = Counter(), 0
-        for r in self.rows:
-            if year is not None and r.local.year != year:
-                continue
-            if r.outcome != COUNTED:
-                gone[r.outcome] += 1
-            extra += r.joins - 1
-        out["left_out"] = dict(gone)
-        out["double_joins"] = extra
+        out["left_out"] = dict(Counter(r.outcome for r in self.rows
+                                       if r.outcome != COUNTED and year in (None, r.local.year)))
         return out
 
     def check(self):
@@ -608,12 +614,14 @@ class FakeMac:
             else:
                 known = sent > 0 or any(p.saved for p in c.members)
                 assert known == (c.fate == COUNTED), (c.key, c.fate, sent)
-            # No accidental "same text on another service seconds later"
-            seen = {}
+            # No accidental "same text again on another service": up to an hour later when an iMessage
+            # is followed by RCS or SMS, two minutes otherwise
+            rank, seen = {"iMessage": 2, "RCS": 1}, {}
             for r in sorted(rs, key=lambda r: r.utc):
                 k = (r.sender, r.text)
-                if r.text and k in seen and seen[k].service != r.service:
-                    assert r.utc - seen[k].utc > 300, "accidental re-send in %s" % c.key
+                if r.text and k in seen and r.service and seen[k].service not in (None, r.service):
+                    fallback = rank.get(r.service, 0) < rank.get(seen[k].service, 0)
+                    assert r.utc - seen[k].utc >= (3600 if fallback else 120), "accidental re-send in %s" % c.key
                 seen[k] = r
 
     # -- writing ------------------------------------------------------------------------------
@@ -706,9 +714,9 @@ def _write_abcddb(path, cards, contact_ent):
     for c in cards:
         pk += 1
         conn.execute("""INSERT INTO ZABCDRECORD (Z_PK, Z_ENT, Z_OPT, ZDISPLAYFLAGS, ZUNIQUEID, ZFIRSTNAME, ZLASTNAME,
-                        ZNICKNAME, ZORGANIZATION, ZCONTAINERWHERECONTACTISME) VALUES (?,?,1,?,?,?,?,?,?,?)""",
+                        ZNICKNAME, ZORGANIZATION, ZSUFFIX, ZCONTAINERWHERECONTACTISME) VALUES (?,?,1,?,?,?,?,?,?,?,?)""",
                      (pk, e, int(bool(c["org"] and not c["first"])), "%s:ABPerson" % uuid.UUID(int=pk + 1000 * c["source"]),
-                      c["first"], c["last"], c["nickname"], c["org"], 1 if c["me"] else None))
+                      c["first"], c["last"], c["nickname"], c["org"], c.get("suffix"), 1 if c["me"] else None))
         if c["me"]:
             conn.execute("UPDATE ZABCDRECORD SET ZME = ?, Z22_ME = ? WHERE Z_PK = 1", (pk, e))
         for i, n in enumerate(c["phones"]):
@@ -808,6 +816,12 @@ def demo(tz="America/Chicago", macos="modern", seed=2026):
     # She writes from her email address, the answers go to her phone: together that is two-way
     for i in range(7):
         m.send(D[nia.label], nia, L(2026, 6, 1 + i, 7, 15), "writing from my laptop", via="nia@example.com", tag="second address, one-sided")
+    # An iMessage to her address that went out again as a text to her phone: one message
+    for i in range(3):
+        t = L(2026, 6, 3 + i, 19, 40)
+        one = m.send(D[nia.label], (ME, nia)[i % 2], t, "are you near the station", via="nia@example.com", tag="re-sent to the other address")
+        m.send(D[nia.label], (ME, nia)[i % 2], t + timedelta(seconds=20 + i), "are you near the station", service="SMS",
+               fate="duplicate", same_as=one.id, tag="re-sent to the other address (second)")
     # The same address with other capitals
     for i in range(4):
         m.send(D[siobhan.label], (ME, siobhan)[i % 2], L(2026, 5, 25 + i, 7, 15), "from the big keyboard", via="Siobhan@Example.org",
@@ -883,6 +897,10 @@ def demo(tz="America/Chicago", macos="modern", seed=2026):
         m.send(ski, (ME, u[8], u[9])[i % 3], L(2023, 1, 20, 9, i), "chairlift opens at nine", tag="old group you wrote in")
     for i in range(9):
         m.send(ski, (u[8], u[9])[i % 2], L(2026, 1, 20, 9, i), "reunion this winter", tag="old group you wrote in")
+    # The SMS copy of a named group has no name of its own
+    m.group_chat(book, service="SMS", name=None)
+    for i in range(6):
+        m.send(book, (ME, cy, zoe)[i % 3], L(2026, 4, 20, 8, i), "chapter nine tonight", via=2, service="SMS", tag="unnamed SMS copy")
     for i, who in enumerate((ana, tess, ME)):
         m.send(tiny, who, L(2026, 5, 2, 10, i), "picnic at the pond", tag="eleventh group")
     for i in range(14):
@@ -1031,7 +1049,8 @@ def odd_rows(m, convo, friend, second_chat):
     # Tapbacks that arrive as plain text
     for i, text in enumerate(("Liked “see you there”", "Loved “ok”", "Laughed at “that soup was excellent”", "Emphasized “tent or cabin?”",
                               "Disliked “see you there”", "Questioned “ok”", "Reacted 😍 to “see you there”",
-                              "Removed a heart from “ok”", 'Liked "see you there"')):
+                              "Removed a heart from “ok”", 'Liked "see you there"',
+                              "\u200a\u200b👍\u200b to \u200a“ok”\u200b")):
         add(friend, text, 0, service="RCS" if i % 2 else "SMS", how=("blob", "text")[i % 2], fate="reaction", tag="plain-text tapback")
     for text in ("Liked it a lot", "Loved that movie", "Questioned everything today", "Reacted badly to the news", "Removed the old tires"):
         add(ME, text, tag="not a tapback")
@@ -1045,15 +1064,20 @@ def odd_rows(m, convo, friend, second_chat):
     # Unsent and edited
     if m.macos == "modern":
         edited = int((L(2026, 5, 12, 9, 0).timestamp() - COCOA_EPOCH) * 1e9)
-        add(friend, None, 0, how="none", date_edited=edited, message_summary_info=b"bplist00", fate="empty", tag="unsent")
-        add(ME, None, 0, how="none", date_edited=edited, message_summary_info=b"bplist00", fate="empty", tag="unsent")
-        add(ME, "edited and still one message", date_edited=edited, message_summary_info=b"bplist00", tag="edited")
+        add(friend, None, 0, how="none", date_edited=edited, message_summary_info=UNSENT, fate="unsent", tag="unsent")
+        add(ME, None, 0, how="none", date_edited=edited, message_summary_info=UNSENT, fate="unsent", tag="unsent")
+        for who in (friend, ME):                                    # some of them have no date_edited
+            add(who, None, 0, how="none", message_summary_info=UNSENT, fate="unsent", tag="unsent, without a date")
+        add(ME, "edited and still one message", date_edited=edited, message_summary_info=EDITED, tag="edited")
         # Scheduled: waiting (in the future, or overdue because the Mac was off) and already sent
         m.send(convo, ME, m.now + timedelta(days=2), "send this later", schedule_type=2, schedule_state=1, is_sent=0,
                fate="scheduled", tag="scheduled, waiting")
         add(ME, "send this later too", schedule_type=2, schedule_state=1, is_sent=0, fate="scheduled", tag="scheduled, overdue")
         add(ME, "sent on schedule", schedule_type=2, schedule_state=3, tag="scheduled, sent")
     add(friend, None, 0, how="none", fate="empty", tag="no text, no attachment")
+    # It was sent, but the database has lost the words
+    add(ME, None, 0, how="none", message_summary_info=plistlib.dumps({"ust": True}, fmt=plistlib.FMT_BINARY), tag="text lost")
+    add(ME, None, 0, how="none", tag="text lost")
     m.send(convo, friend, m.now + timedelta(hours=30), "from tomorrow", fate="future", tag="dated in the future")
     m.send(convo, friend, m.now + timedelta(days=2000), "from the next decade", fate="future", tag="dated in the future")
 
@@ -1063,13 +1087,15 @@ def odd_rows(m, convo, friend, second_chat):
     add(ME, OBJ + "sunset from the pier", 4, attachments=1, tag="photo with text")
     add(friend, None, 0, how="none", attachments=1, tag="attachment row with no text at all")
     add(ME, None, 0, how="none", attachments=1, tag="attachment row with no text at all")
-    add(ME, "could not be delivered", error=22, is_sent=0, is_delivered=0, tag="failed to send")
+    add(ME, "could not be delivered", error=22, is_sent=0, is_delivered=0, fate="not_sent", tag="failed to send")
+    add(ME, "could not be delivered", tag="failed to send, sent again")
+    add(ME, "went out in the end", error=22, is_sent=1, tag="sent with an error code")
 
     # One message in two chats
     add(friend, "one row in two chats", also_in=[second_chat], tag="double join")
     add(ME, "sent row in two chats", also_in=[second_chat], tag="double join")
 
-    # Re-sent over another service: the same words again within seconds
+    # Re-sent over another service: the same words again, seconds or minutes later
     def pair(sender, text, first, second, gap, again="duplicate", tag="re-sent over another service", second_sender=False, **kw):
         t = at(8)
         one = m.send(convo, sender, t, text, service=first, tag=tag, **kw)
@@ -1079,9 +1105,18 @@ def odd_rows(m, convo, friend, second_chat):
     pair(ME, "did this go through", "iMessage", "SMS", 4)
     pair(friend, "testing the new phone", "iMessage", "RCS", 9)
     pair(ME, "green bubble time", "RCS", "SMS", 30)
+    pair(friend, "the ferry is delayed", "iMessage", "SMS", 300, tag="fallback after five minutes")
+    pair(friend, "saved you a seat", "iMessage", "SMS", 3540, tag="fallback after an hour")
+    pair(friend, "who left the gate open", "SMS", "iMessage", 90)
+    pair(friend, "is the gate still open", "SMS", "iMessage", 150, again=COUNTED, tag="asked again on iMessage")
     pair(ME, "yes yes", "iMessage", "iMessage", 5, again=COUNTED, tag="said twice")
     pair(ME, "are you home", "iMessage", "SMS", 3600, again=COUNTED, tag="asked again an hour later")
     pair(ME, "same words from both sides", "iMessage", "SMS", 6, again=COUNTED, tag="both said it", second_sender=friend)
+    # Said, sent again as SMS, and said once more: two messages
+    t = at(8)
+    one = m.send(convo, ME, t, "ok then", tag="said again after a re-send")
+    m.send(convo, ME, t + timedelta(seconds=4), "ok then", service="SMS", fate="duplicate", same_as=one.id, tag="said again after a re-send (second)")
+    m.send(convo, ME, t + timedelta(seconds=60), "ok then", tag="said again after a re-send")
     if group:
         other = next(p for p in convo.members if p is not friend and p.saved)
         pair(friend, "me too", "iMessage", "SMS", 5, again=COUNTED, tag="two members said it", second_sender=other)
@@ -1109,8 +1144,9 @@ def main(argv=None):
     print("Wrote %d message rows, of which %d count." % (len(mac.rows), answers["all"]["total"]))
     print("Right answers: %s" % out)
     print("\nMake the report from it:")
-    print("  WRAPPED_DB='%s' \\\n  WRAPPED_ADDRESSBOOK='%s' \\\n  WRAPPED_TIMEZONE='%s' WRAPPED_NOW='%s' \\\n  WRAPPED_OUTPUT_DIR='%s' \\\n  python main.py"
-          % (paths["db"].resolve(), paths["address_book"].resolve(), a.timezone, mac.now.isoformat(), (paths["home"] / "output").resolve()))
+    print("  WRAPPED_DB='%s' \\\n  WRAPPED_ADDRESSBOOK='%s' \\\n  WRAPPED_TIMEZONE='%s' WRAPPED_NOW='%s' \\\n  WRAPPED_OUTPUT_DIR='%s' \\\n  '%s' '%s'"
+          % (paths["db"].resolve(), paths["address_book"].resolve(), a.timezone, mac.now.isoformat(), (paths["home"] / "output").resolve(),
+             sys.executable, Path(__file__).resolve().parent.parent / "main.py"))
     return 0
 
 

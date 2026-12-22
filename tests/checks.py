@@ -1,6 +1,11 @@
-"""Comparisons shared by several test files."""
+"""Comparisons and a table maker shared by several test files."""
 import re
 from collections import Counter
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+ZONE = ZoneInfo("America/Chicago")
 
 UNSAVED = re.compile(r"^(Unsaved (?:·\d{4}|email)).*$")
 # Digits and addresses that must never appear in a label
@@ -57,3 +62,16 @@ def check_invariants(stats):
         assert b["top_contact_count"] <= b[{"person": "direct_count", "group": "group_count"}[b["top_kind"]]]
     assert 0 <= (stats.get("late_night_pct") or 0) <= 1
     assert all(v >= 0 for v in stats["excluded"].values())
+
+
+def table(rows):
+    """rows: (group or None, person or None, from me, when, text). As contacts.name_conversations returns it."""
+    df = pd.DataFrame(rows, columns=["group_name", "contact_name", "is_from_me", "datetime", "text_clean"]).astype(
+        {"group_name": object, "contact_name": object})
+    when = df["datetime"] = pd.to_datetime(df["datetime"], utc=True).dt.tz_convert(ZONE)
+    group = df["group_name"].notna()
+    return df.assign(
+        message_id=range(1, len(df) + 1), is_group=group, group_named=group, group_members=group * 2, text=df["text_clean"],
+        chat_key=df["group_name"].where(group, df["contact_name"]), contact_id=df["contact_name"], is_attachment_only=False, service="iMessage",
+        timestamp=[t.timestamp() for t in when], year=when.dt.year, month=when.dt.month, day_of_week=when.dt.dayofweek, hour=when.dt.hour,
+        date=when.dt.date)

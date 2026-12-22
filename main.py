@@ -16,11 +16,11 @@ from pathlib import Path
 
 import config
 from config import WrappedError
-from database import connect_db
+from database import EMPTY_DATABASE_HELP, connect_db
 
 # pip name -> module. The other modules of this project need these, so they are imported late.
 PACKAGES = {'numpy': 'numpy', 'pandas': 'pandas', 'pyarrow': 'pyarrow', 'scikit-learn': 'sklearn',
-            'plotly': 'plotly', 'nltk': 'nltk', 'emoji': 'emoji'}
+            'nltk': 'nltk', 'emoji': 'emoji'}
 
 
 # ---------------------------------------------------------------- what the report needs
@@ -48,8 +48,9 @@ def _output_problem():
         config.make_output_dirs()
     except OSError as e:
         return f"The output folder {config.OUTPUT_DIR} cannot be created ({e.strerror}). Set WRAPPED_OUTPUT_DIR."
-    if not os.access(config.DATA_DIR, os.W_OK):
-        return f"The output folder {config.OUTPUT_DIR} cannot be written to. Set WRAPPED_OUTPUT_DIR."
+    for folder in (config.OUTPUT_DIR, config.DATA_DIR):
+        if not os.access(folder, os.W_OK | os.X_OK):
+            return f"The output folder {folder} cannot be written to. Set WRAPPED_OUTPUT_DIR."
 
 
 # ---------------------------------------------------------------- the report
@@ -62,21 +63,23 @@ def load_messages():
     [message_id, year, reason, is_group] of every row that does not count.
     """
     import pandas as pd
-    from contacts import (create_contact_mappings, load_contact_overrides, load_contacts, name_conversations,
-                          prompt_for_unresolved, save_contact_mappings, warn_shared_names)
-    from extract import extract_messages, get_groups, get_own_handles_from_db
+    from contacts import (create_contact_mappings, identify_people, load_contact_overrides, load_contacts,
+                          name_conversations, prompt_for_unresolved, save_contact_mappings, warn_shared_names)
+    from extract import extract_messages, get_groups, get_handles, get_own_handles_from_db
 
-    print("\n[1/6] Extracting messages...")
+    print("\n[1/6] Finding out who is who...")
     book = load_contacts()
-    own_handles = get_own_handles_from_db() | book.own_handles
-    df, dropped = extract_messages(exclude_handles=own_handles, return_dropped=True)
-
-    print("\n[2/6] Finding out who is who...")
     print(_describe_contacts(book))
+    own_handles = get_own_handles_from_db() | book.own_handles
+    mappings = create_contact_mappings(get_handles(), book.names, load_contact_overrides())
+    people = identify_people(mappings)
+
+    print("\n[2/6] Extracting messages...")
+    df, dropped = extract_messages(exclude_handles=own_handles, people=people, return_dropped=True)
     if len(df):
-        groups = get_groups(exclude_handles=own_handles)
+        groups = get_groups(exclude_handles=own_handles, people=people)
         handles = set(df['contact_id'].dropna()) | {h for g in groups.values() for h in g.members}
-        mappings = create_contact_mappings(sorted(handles), book.names, load_contact_overrides())
+        mappings = {h: mappings[h] for h in sorted(handles)}
         save_contact_mappings(mappings)
         df, not_counted = name_conversations(df, groups, mappings, book.first_names)
         dropped = pd.concat([dropped, not_counted], ignore_index=True)
@@ -101,18 +104,38 @@ def load_messages():
 
 def _describe_contacts(book):
     if book.names:
-        return f"Names from {book.source}: {len(set(book.names.values())):,} people"
-    why = ("Your address book is empty" if book.source else
-           "Your address book could not be read (Full Disk Access allows it)")
+        text = f"Names from {book.source}: {len(set(book.names.values())):,} people"
+        if book.unreadable:
+            text += (f". {book.unreadable} more address book{'s' if book.unreadable > 1 else ''} could not be read, "
+                     "so some names may be missing")
+        return text
+    if book.denied:
+        why = "Your address book could not be read (Full Disk Access allows it)"
+    elif book.unreadable:
+        why = "Your address book is damaged or could not be read"
+    elif book.source:
+        why = "Your address book is empty"
+    else:
+        why = "No contacts were found on this Mac (open the Contacts app once to load them)"
     return f'{why}, so people show up as "Unsaved ·1234", the last digits of their number.'
 
 
-def main(year=None):
-    """Make the story and the long report for one year, or for everything.
+def _write_page(html, filename):
+    """Write a page in one step, so that a full disk does not leave half of it behind."""
+    path = config.OUTPUT_DIR / filename
+    part = path.with_name(f"{filename}.part")
+    try:
+        part.write_text(html, encoding='utf-8')
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+    print(f"Saved: {path}")
+    return path
 
-    Returns the path of the page to open: the story, or the report if the story could not be made.
-    Raises WrappedError.
-    """
+
+def main(year=None, photos=True):
+    """Make the story and the long report for one year, or for everything, and return the path of the
+    story. photos=False: initials instead of pictures. Raises WrappedError."""
     print("=" * 60)
     print("iMessage Wrapped Generator")
     print("=" * 60)
@@ -120,7 +143,8 @@ def main(year=None):
         if problem:
             raise WrappedError(problem)
     from analysis.report_inputs import build_report_inputs
-    from report import generate_report, save_report
+    from report import generate_report
+    from story import add_photos, generate_story
 
     df_all, drop_log = load_messages()
     report_kwargs = build_report_inputs(df_all, drop_log, year)
@@ -130,38 +154,20 @@ def main(year=None):
         with open(os.environ["WRAPPED_DUMP_INPUTS"], "wb") as f:
             pickle.dump(report_kwargs, f)
 
-    print("\n[6/6] Writing the report...")
-    html = generate_report(**report_kwargs)
-    output_path = save_report(html, filename="wrapped.html" if year is None else f"wrapped_{year}.html")
-
-    story_path = _make_story(report_kwargs, df_all, output_path.name, year)
+    print("\n[6/6] Writing the story and the report...")
+    suffix = "" if year is None else f"_{year}"
+    faces = add_photos(report_kwargs, df_all) if photos else report_kwargs
+    report_path = _write_page(generate_report(**faces), f"wrapped{suffix}.html")
+    story = generate_story(report_kwargs, df_all=df_all, report_href=report_path.name, photos=photos)
+    story_path = _write_page(story, f"story{suffix}.html")
 
     print("\n" + "=" * 60)
     print("Done!")
     print(f"Data saved to: {config.DATA_DIR}")
-    if story_path:
-        print("\nOpen your story with:")
-        print(f"  open '{story_path}'")
-    print("\nOpen the long report with:")
-    print(f"  open '{output_path}'")
+    print("\nOpen the story with (its last card links to the full report):")
+    print(f"  open '{story_path}'")
     print("=" * 60)
-    return story_path or output_path
-
-
-def _make_story(report_kwargs, df_all, report_name, year):
-    """Write the click-through story. A problem here must not cost anyone their report."""
-    from analysis.report_inputs import build_story_inputs
-    from story import generate_story, save_story
-    try:
-        kwargs, df, df_all = build_story_inputs(report_kwargs, df_all)
-        if df.empty:
-            print("No story this time: it needs one-on-one chats, and there are only group chats here.")
-            return None
-        html = generate_story(kwargs, df=df, df_all=df_all, report_href=report_name)
-        return save_story(html, "story.html" if year is None else f"story_{year}.html")
-    except Exception as e:
-        print(f"The story could not be made ({type(e).__name__}: {e}). The long report is fine.", file=sys.stderr)
-        return None
+    return story_path
 
 
 # ---------------------------------------------------------------- command line
@@ -187,8 +193,7 @@ def doctor():
         rows = conn.execute("SELECT COUNT(*) FROM message").fetchone()[0]
         conn.close()
         line("Full Disk Access", None, f"{config.CHAT_DB_PATH} can be read")
-        line("Messages", None if rows else "The database is empty. Open the Messages app and let it load your "
-             "conversations.", f"{rows:,} rows")
+        line("Messages", None if rows else EMPTY_DATABASE_HELP, f"{rows:,} rows")
     except WrappedError as e:
         line("Messages", str(e), None)
 
@@ -203,12 +208,16 @@ def doctor():
 
 def cli(argv=None):
     """Run from the command line. Returns the exit code."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='replace')  # a terminal without "·" shows "?"
     parser = argparse.ArgumentParser(description="Make a private year-in-review report from your Messages history.")
     period = parser.add_mutually_exclusive_group()
-    period.add_argument("--year", type=int, help="only this year (writes wrapped_<year>.html)")
+    period.add_argument("--year", type=int, help="only this year (writes story_<year>.html and wrapped_<year>.html)")
     period.add_argument("--all-time", action="store_true", help="your whole history (the default)")
     parser.add_argument("--db", metavar="PATH", help="read this copy of chat.db")
-    parser.add_argument("--open", action="store_true", help="open the report when it is done")
+    parser.add_argument("--open", action="store_true", help="open the story when it is done")
+    parser.add_argument("--no-photos", action="store_true", help="show initials instead of contact and group photos")
     parser.add_argument("--check", action="store_true", help="only check that everything is ready")
     args = parser.parse_args(argv)
     if args.db:
@@ -216,11 +225,14 @@ def cli(argv=None):
     try:
         if args.check:
             return 0 if doctor() else 1
-        path = main(args.year)
+        path = main(args.year, photos=not args.no_photos)
     except WrappedError as e:
         problem = str(e)
     except sqlite3.Error as e:
         problem = f"The Messages database could not be read ({e}). Quit the Messages app and try again."
+    except OSError as e:
+        problem = (f"The report could not be saved in {config.OUTPUT_DIR} ({e.strerror or e}). Make room or set "
+                   "WRAPPED_OUTPUT_DIR to another folder, then try again.")
     except KeyboardInterrupt:
         problem = "Stopped."
     else:

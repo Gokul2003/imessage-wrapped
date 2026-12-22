@@ -13,6 +13,7 @@ def labels(folder):
     m = FakeMac()
     p = {n: m.saved(n, last, "+1202555%04d" % (120 + i)) for i, (n, last) in enumerate(
         [("Ana", "Castellan"), ("Ben", "Okoro"), ("Cy", "Lindqvist"), ("Dee", "Varga"), ("Eli", "Marchetti")])}
+    m.cards[1]["emails"], m.cards[3]["phones"] = ["ana@example.com"], m.cards[3]["phones"] + ["(202) 555-0118"]
     u = [m.stranger("+1312555%04d" % n) for n in range(120, 130)]
     clock = [0]
 
@@ -43,6 +44,11 @@ def labels(folder):
     m.group_chat(once, service="SMS", group_id="GARDEN", name=None, members=[p["Ana"]])
     fill(once, "named once", Ana=3, Dee=2, me=6)
     m.send(once, ME, m.local(2026, 5, 20), "over text message", via=1, service="SMS", tag="named once")
+    # The SMS copy lists one person by email and another by a second number
+    moved = m.group("Moved House", [p["Ana"], p["Cy"]])
+    m.group_chat(moved, service="SMS", members=[Person("", ["ana@example.com"]), Person("", ["+12025550118"])])
+    fill(moved, "listed by email", Ana=4, Cy=2, me=1)
+    m.send(moved, ME, m.local(2026, 5, 21), "over text message", via=1, service="SMS", tag="listed by email")
     # A group whose participant list includes the owner's own number
     mine = m.group(None, [p["Cy"], p["Eli"]])
     m._chj.append((mine.chats[0], m._handle(m.me_phone, "iMessage")))
@@ -64,7 +70,8 @@ def labels(folder):
     return run_main(folder, mac=m)
 
 
-ODD_NAMES = [("Sam", "@ the gym"), ("Mia 🌸", None), ("Unit 4", "12-14"), ("  Pat ", " Lee "), ("O'Brien-Smith,", "Dr. J."), ("Unknown", "Bob")]
+ODD_NAMES = [("Sam", "@ the gym"), ("Mia 🌸", None), ("Unit 4", "12-14"), ("  Pat ", " Lee "), ("O'Brien-Smith,", "Dr. J."), ("Unknown", "Bob"),
+             ("Al 2024", None), ("4040", None), ("K9", "99"), ("+1 Guest", None)]
 
 
 @pytest.mark.runs("labels")
@@ -98,6 +105,7 @@ GROUPS = {
     "stored twice": "Ben, Dee",
     "named once": "Garden Club",
     "own number listed": "Cy, Eli",
+    "listed by email": "Moved House",
 }
 
 
@@ -123,7 +131,7 @@ def test_named_flag_and_member_count(run):
     assert top["Cy, Eli"] == (False, 2), "you are not one of the others"
     assert top["Ben, Dee"] == (False, 2)
     assert top["Garden Club"] == (True, 2)
-    assert run.stats["group"]["chats"] == 10
+    assert run.stats["group"]["chats"] == 11
 
 
 @pytest.mark.runs("labels")

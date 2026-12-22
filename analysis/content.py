@@ -17,6 +17,7 @@ ATTACHMENT_CHAR = '\ufffc'
 URL_RE = re.compile(r'https?://\S+|www\.\S+', re.IGNORECASE)
 SKIN_TONE_RE = re.compile('[\U0001F3FB-\U0001F3FF]')
 NON_ASCII_RE = re.compile(r'[^\x00-\x7f]')
+TEXT_SYMBOLS = set('©®™▪▫')  # only emoji when the presentation selector (U+FE0F) follows
 WORD_RE = re.compile(r"\w+(?:['’]\w+)*")
 
 
@@ -57,7 +58,7 @@ def extract_emojis(text):
         return []
     out = []
     for item in emoji.emoji_list(text):
-        c = _canonical_emoji(item['emoji'])
+        c = None if item['emoji'] in TEXT_SYMBOLS else _canonical_emoji(item['emoji'])
         if c:
             out.append(c)
     return out
@@ -78,10 +79,11 @@ def get_top_emojis_by_year(df, top_n=10):
     df = with_text(df[df['is_from_me'] == 1])
     df['emojis'] = df['ctext'].apply(extract_emojis)
 
-    emoji_df = df[['year', 'emojis']].explode('emojis')
+    emoji_df = df[['year', 'emojis']].assign(text=range(len(df))).explode('emojis')
     emoji_df = emoji_df[emoji_df['emojis'].notna()]
 
-    counts = emoji_df.groupby(['year', 'emojis']).size().reset_index(name='count')
+    # count: every single emoji; texts: the messages it is in
+    counts = emoji_df.groupby(['year', 'emojis'])['text'].agg(count='size', texts='nunique').reset_index()
     counts['rank'] = counts.groupby('year')['count'].rank(ascending=False, method='min')
     if top_n is not None:
         counts = counts[counts['rank'] <= top_n]
@@ -152,7 +154,7 @@ def _sentiment_analyzer():
         socket.setdefaulttimeout(15)
         try:
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                nltk.download('vader_lexicon', quiet=True)
+                nltk.download('vader_lexicon', quiet=True, print_error_to=io.StringIO())
         finally:
             socket.setdefaulttimeout(timeout)
         return SentimentIntensityAnalyzer()

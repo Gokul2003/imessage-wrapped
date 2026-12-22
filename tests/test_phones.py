@@ -31,6 +31,8 @@ SAME = [
     ("0171 3920001", "+491713920001"),                                         # Germany,
     ("070-174 06 05", "+46701740605"),                                         # Sweden
     ("9999 9999", "+4799999999"),                                              # eight digits, no leading 0 (Norway)
+    ("8 (912) 555-01-29", "+79125550129"),                                     # Russia and Kazakhstan write 8
+    ("+7 701 555 01 30", "87015550130"),                                       # for +7
     ("Mixed.Case@Example.com", "mixed.case@example.com"),
 ]
 # saved numbers, and somebody else's number that ends in (nearly) the same digits
@@ -39,11 +41,13 @@ DIFFERENT = [
     (["212-555-0167"], "+13125550167"),
     (["202-555-0155", "302-555-0155"], "+14025550155"),                        # two people could be meant
     (["+44 7700 900140"], "+17700900140"),                                     # the same digits in another country
+    (["8 (913) 555-01-41"], "+79125550141"),                                   # 8 for +7, but another number
+    (["+8 912 555 01 43"], "+79125550143"),                                    # a country code that starts with 8
 ]
 
 
 def _who(i):
-    return "Person " + "abcdefghijklmnopqrstuvwxyz"[i].upper()
+    return "Person " + chr(65 + i)
 
 
 @named_run

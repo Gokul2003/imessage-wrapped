@@ -30,7 +30,6 @@ IMPORTS="from numpy import array
 from pandas import DataFrame
 from pyarrow.parquet import write_table
 from sklearn.feature_extraction.text import CountVectorizer
-from plotly.graph_objects import Figure
 from nltk.sentiment.vader import SentimentIntensityAnalyzer
 from emoji import emoji_list"
 
@@ -57,7 +56,8 @@ Usage: ./wrapped [options]
   --year YEAR      one calendar year, for example --year 2024
   --all-time       your whole history
   --check          only check that everything is ready, and say what is not
-  --no-open        do not open the report when it is done
+  --no-open        do not open the story when it is done
+  --no-photos      initials instead of contact and group photos
   --db PATH        read another copy of chat.db
   -h, --help       show this help
 
@@ -370,6 +370,7 @@ while [ $# -gt 0 ]; do
     --check) CHECK_ONLY=1 ;;
     --open) OPEN=1 ;;
     --no-open) OPEN=0 ;;
+    --no-photos) ARGS+=("$1") ;;
     --year | --db)
       [ $# -ge 2 ] || die "$1 needs a value, see ./wrapped --help"
       if [ "$1" = --db ]; then DB=$2; else check_year "$2"; fi

@@ -10,9 +10,10 @@ import traceback
 from pathlib import Path
 
 from report import esc
+from .words import AVATAR_CSS
 
 CARD_ORDER = ("intro", "total", "split", "guess", "numberone", "topfive", "months", "newcomer",
-              "streak", "busiest", "clock", "reply", "emoji", "phrases", "persona", "summary")
+              "streak", "groups", "busiest", "clock", "reply", "emoji", "phrases", "persona", "summary")
 CARD_MODULES = ("cards_people", "cards_habits")
 
 # Same policy as report.py: nothing is ever fetched
@@ -469,7 +470,7 @@ def _page(cards, css, js, title, tag):
 <link rel="icon" href="data:,">
 <title>{esc(title)}</title>
 <script>document.documentElement.className='js'</script>
-<style>{_inline(chr(10).join([CSS, *css]), 'style')}</style>
+<style>{_inline(chr(10).join([CSS, AVATAR_CSS, *css]), 'style')}</style>
 </head>
 <body>
 <main id="story" style="{colours}" aria-label="{esc(title)}">
@@ -506,10 +507,14 @@ def render_story(S, report_href=None, only=None, debug=False, modules=None):
     return _page(cards, css, js, f"Your {period} in texts".replace("  ", " "), period or "Your texts")
 
 
-def generate_story(report_kwargs, df=None, df_all=None, report_href=None):
-    """Build the story page from the same inputs as report.generate_report."""
+def generate_story(report_kwargs, df=None, df_all=None, report_href=None, photos=True):
+    """Build the story page from the same inputs as report.generate_report.
+
+    photos=False: no pictures of people or groups anywhere in the page, only initials.
+    """
     from .data import build_story_data
-    return render_story(build_story_data(report_kwargs, df=df, df_all=df_all), report_href=report_href)
+    S = build_story_data(report_kwargs, df=df, df_all=df_all, photos=photos)
+    return render_story(S, report_href=report_href)
 
 
 def save_story(html, filename="story.html"):

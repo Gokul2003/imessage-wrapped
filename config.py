@@ -81,7 +81,7 @@ def now():
 
 
 # Optional floor for extraction (None = keep everything). For a single year, run
-# `python main.py --year 2026` instead.
+# `./wrapped --year 2026` instead.
 MIN_YEAR = None
 
 # Your own handles are those used as destination_caller_id/account on at least this share of all
@@ -99,7 +99,7 @@ TOP_CONTACTS_COUNT = 15
 MIN_RESPONSES_FOR_RESPONSE_STATS = 30
 
 # People and groups to leave out, by the name the report would show, e.g. {"Jane Doe", "Book Club"}.
-# You, short codes and businesses are already left out.
+# You, businesses and unsaved short codes are already left out.
 EXCLUDED_CONTACTS = set()
 
 # Minimum scored (text-bearing) messages for per-contact sentiment
@@ -110,7 +110,7 @@ MIN_MESSAGES_FOR_SENTIMENT = 200
 MIN_TWO_WAY_RATIO = 0.05
 # A number or email that is not in Contacts needs this many messages in each direction as well
 UNSAVED_MIN_EACH_WAY = 3
-# Numbers with this many digits or fewer are short codes (2FA, alerts), never people
+# Numbers with this many digits or fewer are short codes (2FA, alerts), not people, unless you saved them
 SHORT_CODE_MAX_DIGITS = 6
 
 # Boring phrases to exclude from phrase analysis
@@ -221,7 +221,10 @@ BORING_WORDS = {
 
 
 def make_output_dirs():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    """Create the output folders. They hold a readable copy of your messages, so other accounts on
+    this Mac cannot open them."""
+    for folder in (OUTPUT_DIR, DATA_DIR):
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
 try:

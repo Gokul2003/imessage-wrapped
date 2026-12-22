@@ -6,7 +6,7 @@ import sys
 from collections import Counter
 
 import fakemac
-from conftest import TESTS
+from conftest import ROOT, TESTS
 
 
 def dump(path):
@@ -27,7 +27,7 @@ def test_same_seed_same_history(tmp_path, demo):
 def test_it_never_uses_the_product():
     source = (TESTS / "fakemac.py").read_text(encoding="utf-8")
     imported = set(re.findall(r"^\s*(?:from|import)\s+([\w.]+)", source, re.M))
-    allowed = {"__future__", "argparse", "json", "random", "re", "sqlite3", "statistics", "uuid", "collections",
+    allowed = {"__future__", "argparse", "json", "plistlib", "random", "re", "sqlite3", "statistics", "sys", "uuid", "collections",
                "dataclasses", "datetime", "pathlib", "typing", "zoneinfo"}
     assert imported <= allowed, imported - allowed
 
@@ -83,4 +83,6 @@ def test_command_line_writes_a_demo(tmp_path):
     assert p.returncode == 0, p.stderr
     assert (tmp_path / "mac/Library/Messages/chat.db").exists()
     assert (tmp_path / "mac/expected.json").exists()
+    # macOS has no `python` command, and the reader may be in any folder
+    assert re.search(r"'/[^']*python[\d.]*' '%s'" % re.escape(str(ROOT / "main.py")), p.stdout)
     assert "WRAPPED_DB=" in p.stdout and "WRAPPED_TIMEZONE='Europe/Paris'" in p.stdout

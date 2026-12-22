@@ -1,6 +1,7 @@
 """Who is who: match phone numbers and emails to Contacts names, name the conversations, and decide
 which conversations count."""
 import json
+import os
 import re
 import sqlite3
 import unicodedata
@@ -49,9 +50,13 @@ def normalize_handle(handle) -> str:
 def _could_be_same_phone(a, b):
     """Whether two numbers with the same last digits may be one phone, written once with and once
     without its country code or leading 0 ('+44 7700 900123', '07700 900123')."""
-    if len(normalize_phone(a).lstrip('0')) == len(normalize_phone(b).lstrip('0')):
-        return False  # equally complete, so the digits that differ matter
     a, b = str(a).strip(), str(b).strip()
+    x, y = normalize_phone(a).lstrip('0'), normalize_phone(b).lstrip('0')
+    if len(x) == len(y):
+        # Equally complete, so the digits that differ matter. The exception is Russia and Kazakhstan,
+        # where people write 8 (912) ... for +7 912 ...
+        return len(x) == 11 and x[1:] == y[1:] and (
+            (x[0], y[0]) == ('8', '7') and not a.startswith('+') or (x[0], y[0]) == ('7', '8') and not b.startswith('+'))
     return not (a.startswith('+') and b.startswith('+') and a[1:3] != b[1:3])  # different countries
 
 
@@ -106,12 +111,45 @@ def resolve_contact_id(contact_id: str, contacts_map: dict, index: dict = None) 
     return contacts_map[key] if key is not None else contact_id
 
 
-def is_phone_or_code(name):
-    """True for names that are really a bare handle: numbers, short codes, emails."""
-    name = '' if name is None else str(name).strip()
-    if not name or name.lower() == 'unknown' or _EMAIL_RE.search(name) or name.startswith('+'):
-        return True
-    return sum(c.isdigit() for c in name) / len(name) > 0.5
+def is_bare_handle(name):
+    """True when a name is only a phone number or an email. "Al 2024", "4040" and "+1 Guest" are names."""
+    name = str(name or '').strip()
+    return (not name or bool(_EMAIL_RE.fullmatch(name))
+            or bool(re.fullmatch(r'[+\d\s().-]+', name)) and len(normalize_phone(name)) > SHORT_CODE_MAX_DIGITS)
+
+
+def saved_names(mappings: dict) -> dict:
+    """{handle: name} of the handles that have a name. mappings: from create_contact_mappings."""
+    return {h: n for h, n in mappings.items() if n != h and not is_bare_handle(n)}
+
+
+def identify_people(mappings: dict) -> dict:
+    """{handle: person}, with the same value for every number and email of one person.
+
+    Saved people are identified by their name, others by 'handle:' and their handle in one spelling:
+    '+447700900142' and '07700 900142' are one person, unless a third number could be meant too.
+    """
+    saved = saved_names(mappings)
+    unsaved = {}  # normalized -> as Messages has it. '+' sorts first, and that spelling names the country
+    for handle in sorted(set(mappings) - set(saved)):
+        unsaved.setdefault(normalize_handle(handle), handle)
+    index = index_contacts({handle: handle for handle in unsaved.values()})
+
+    def written_differently(handle):
+        digits = normalize_phone(handle)
+        for n in (9, 8):
+            found = [k for k in index.get((n, digits[-n:]), []) if _could_be_same_phone(k, handle)]
+            if found:
+                return [normalize_handle(k) for k in found]
+        return []
+
+    spelling = {}
+    for key, handle in unsaved.items():
+        other = written_differently(handle)
+        if len(other) == 1 and written_differently(unsaved[other[0]]) == [key]:
+            spelling[key] = max(key, other[0], key=lambda k: (len(k.lstrip('0')), k))
+    keys = {h: normalize_handle(h) for h in mappings if h not in saved}
+    return {**saved, **{h: 'handle:' + spelling.get(key, key) for h, key in keys.items()}}
 
 
 # ---------------------------------------------------------------- the address book
@@ -122,27 +160,50 @@ class ContactBook:
     names: dict = field(default_factory=dict)
     card_ids: dict = field(default_factory=dict)     # same keys -> id of the card
     first_names: dict = field(default_factory=dict)  # name -> what to call the person for short
-    own_handles: set = field(default_factory=set)    # numbers and emails on your own card
     source: str = None                               # where it came from; None = nothing readable
+    denied: bool = False                             # macOS does not let us look
+    unreadable: int = 0                              # address books that could not be read
     _spelling: dict = field(default_factory=dict, repr=False)  # normalized handle -> its key in `names`
+    _on_cards: dict = field(default_factory=dict, repr=False)  # normalized handle -> names of the cards it is on
+    _my_handles: set = field(default_factory=set, repr=False)
+    _my_names: set = field(default_factory=set, repr=False)
 
-    def add(self, card_id, first, last, nickname, organization, phones, emails, is_me=False):
-        first, last, nickname, organization = (
-            (s or '').strip() for s in (first, last, nickname, organization))
-        name = f"{first} {last}".strip() or nickname or organization
+    @property
+    def own_handles(self):
+        """Numbers and emails on your own card. One that is on somebody else's card too, like the
+        phone at your parents' home, is not only yours and is left out."""
+        return {key for key in self._my_handles
+                if self._on_cards.get(normalize_handle(key), set()) <= self._my_names}
+
+    def add(self, card_id, first, last, nickname, organization, phones, emails, suffix=None, is_me=False):
+        first, last, suffix, nickname, organization = (
+            (s or '').strip() for s in (first, last, suffix, nickname, organization))
+        name = f"{first} {last}".strip()
+        name = f"{name} {suffix}".strip() if name else nickname or organization
         keys = [re.sub(r'[^\d+,;#x]', '', p.lower()) for p in phones if p and normalize_phone(p)]
         keys += [e.strip().lower() for e in emails if e and e.strip()]
         if is_me:
-            self.own_handles.update(keys)
+            self._my_handles.update(keys)
+            self._my_names.add(name)
         if not name:
             return
         self.first_names.setdefault(name, first or name)
-        for key in keys:
+        spelled = {key: normalize_handle(key) for key in keys}
+        # The same person in a second account: a card that repeats a number is not another card
+        for old in (self._spelling.get(s) for s in spelled.values()):
+            if self.names.get(old) == name:
+                card_id = self.card_ids[old]
+                break
+        for key, normalized in spelled.items():
+            on_cards = self._on_cards.setdefault(normalized, set())
+            on_cards.add(name)
+            if name in self._my_names and on_cards - self._my_names:
+                continue  # a number you share with somebody is theirs in the report
             # A number that is on several cards, maybe written differently, goes to the last one
-            old = self._spelling.get(normalize_handle(key))
+            old = self._spelling.get(normalized)
             self.names.pop(old, None)
             self.card_ids.pop(old, None)
-            self._spelling[normalize_handle(key)] = key
+            self._spelling[normalized] = key
             self.names[key], self.card_ids[key] = name, card_id
 
 
@@ -162,19 +223,19 @@ def get_contacts_from_macos() -> ContactBook:
             return book
         store = cn.CNContactStore.alloc().init()
         keys = [cn.CNContactIdentifierKey, cn.CNContactGivenNameKey, cn.CNContactFamilyNameKey,
-                cn.CNContactNicknameKey, cn.CNContactOrganizationNameKey, cn.CNContactPhoneNumbersKey,
-                cn.CNContactEmailAddressesKey]
+                cn.CNContactNameSuffixKey, cn.CNContactNicknameKey, cn.CNContactOrganizationNameKey,
+                cn.CNContactPhoneNumbersKey, cn.CNContactEmailAddressesKey]
 
         def add(contact, is_me=False):
             book.add(str(contact.identifier()), contact.givenName(), contact.familyName(), contact.nickname(),
                      contact.organizationName(), [str(p.value().stringValue()) for p in contact.phoneNumbers()],
-                     [str(e.value()) for e in contact.emailAddresses()], is_me)
+                     [str(e.value()) for e in contact.emailAddresses()], contact.nameSuffix(), is_me)
 
-        request = cn.CNContactFetchRequest.alloc().initWithKeysToFetch_(keys)
-        store.enumerateContactsWithFetchRequest_error_usingBlock_(request, None, lambda contact, stop: add(contact))
         me, _ = store.unifiedMeContactWithKeysToFetch_error_(keys, None)
         if me is not None:
-            add(me, is_me=True)
+            add(me, is_me=True)  # first, so that the numbers you share with somebody can go to them
+        request = cn.CNContactFetchRequest.alloc().initWithKeysToFetch_(keys)
+        store.enumerateContactsWithFetchRequest_error_usingBlock_(request, None, lambda contact, stop: add(contact))
     except Exception as e:  # pyobjc raises its own error types
         print(f"The Contacts app could not be read ({e}).")
         return ContactBook()
@@ -186,32 +247,41 @@ def get_contacts_from_addressbook() -> ContactBook:
     """ContactBook from the AddressBook databases (one per account). Needs only Full Disk Access."""
     book = ContactBook()
     where = Path(config.ADDRESSBOOK_PATH or ADDRESSBOOK_DIR)
+    files = []
     try:
-        files = [where] if where.is_file() else sorted(where.rglob('*.abcddb'))
+        if where.is_file():
+            files = [where]
+        else:
+            os.listdir(where)  # says so when it is not allowed; rglob would find nothing
+            files = sorted(where.rglob('*.abcddb'))
+    except FileNotFoundError:
+        pass
     except OSError:
-        files = []
+        book.denied = True
     for path in files:
         try:
             conn = open_readonly(path, 'ZABCDRECORD')
         except (sqlite3.Error, OSError):
+            book.unreadable += 1
             continue
         try:
             have = table_columns(conn, 'ZABCDRECORD')
             columns = ', '.join(c if c in have else 'NULL' for c in (
-                'ZUNIQUEID', 'ZFIRSTNAME', 'ZLASTNAME', 'ZNICKNAME', 'ZORGANIZATION', 'ZCONTAINERWHERECONTACTISME'))
+                'ZUNIQUEID', 'ZFIRSTNAME', 'ZLASTNAME', 'ZSUFFIX', 'ZNICKNAME', 'ZORGANIZATION',
+                'ZCONTAINERWHERECONTACTISME'))
             handles = {}
             for kind, column, table in (('phones', 'ZFULLNUMBER', 'ZABCDPHONENUMBER'),
                                         ('emails', 'ZADDRESS', 'ZABCDEMAILADDRESS')):
                 for owner, value in conn.execute(f"SELECT ZOWNER, {column} FROM {table} ORDER BY Z_PK"):
                     handles.setdefault(owner, {'phones': [], 'emails': []})[kind].append(value)
-            for pk, card_id, first, last, nickname, organization, me in conn.execute(
+            for pk, card_id, first, last, suffix, nickname, organization, me in conn.execute(
                     f"SELECT Z_PK, {columns} FROM ZABCDRECORD ORDER BY Z_PK"):
                 if pk in handles:
                     book.add(card_id or f"{path}:{pk}", first, last, nickname, organization,
-                             is_me=me is not None, **handles[pk])
+                             suffix=suffix, is_me=me is not None, **handles[pk])
             book.source = 'the address book file'
-        except sqlite3.Error as e:
-            print(f"Skipped the address book {path} ({e}).")
+        except sqlite3.Error:
+            book.unreadable += 1
         finally:
             conn.close()
     return book
@@ -220,11 +290,7 @@ def get_contacts_from_addressbook() -> ContactBook:
 def load_contacts() -> ContactBook:
     """Names from the Contacts app, or else from the address book file it keeps on disk."""
     book = ContactBook() if config.ADDRESSBOOK_PATH else get_contacts_from_macos()
-    if not book.names:
-        own = book.own_handles
-        book = get_contacts_from_addressbook()
-        book.own_handles |= own
-    return book
+    return book if book.names else get_contacts_from_addressbook()
 
 
 def load_contact_overrides(path=CONTACT_OVERRIDES_PATH) -> dict:
@@ -308,7 +374,7 @@ def _group_label(group, people, first_names):
     return ', '.join(short) + (f" + {more} more" if more else '')
 
 
-def _direct_chats(direct, saved):
+def _direct_chats(direct, saved, people):
     """Every direct chat (index: chat_key) with its name and the reason it does not count, if any."""
     chats = direct.groupby('chat_key').agg(
         handle=('contact_id', 'first'), total=('is_from_me', 'size'), sent=('is_from_me', 'sum'))
@@ -317,22 +383,22 @@ def _direct_chats(direct, saved):
     is_saved = chats['name'].notna()
 
     # One person can have several chats (phone and email): the two-way rule looks at all of them
-    person = chats['name'].where(is_saved, chats.index)
+    person = chats['handle'].map(people).fillna(chats.index.to_series())
     sums = chats.groupby(person)[['total', 'sent']].transform('sum')
     fewest = pd.concat([sums['sent'], sums['total'] - sums['sent']], axis=1).min(axis=1)
     two_way = fewest >= MIN_TWO_WAY_RATIO * sums['total']
     a_person = pd.Series([_can_be_a_person(h) for h in chats['handle']], index=chats.index, dtype=bool)
     real = ~is_saved & a_person & two_way & (fewest >= UNSAVED_MIN_EACH_WAY)
 
-    for key, label in _unsaved_labels(chats.loc[real, 'handle']).items():
-        chats.at[key, 'name'] = label
+    labels = _unsaved_labels(chats.loc[real, 'handle'].groupby(person[real], sort=False).first())
+    chats.loc[real, 'name'] = person[real].map(labels)
     chats['reason'] = None
     chats.loc[is_saved & ~two_way, 'reason'] = 'one_sided'
     chats.loc[~is_saved & ~real, 'reason'] = 'unnamed_contact'
     return chats
 
 
-def _group_chats(in_groups, groups, saved, first_names):
+def _group_chats(in_groups, groups, saved, people, first_names, excluded):
     """Every group chat (index: chat_key) with name, named, members, and the reason it does not count."""
     received = in_groups[in_groups['is_from_me'] == 0]
     sent_by = {}
@@ -342,12 +408,15 @@ def _group_chats(in_groups, groups, saved, first_names):
     for key, you_wrote in in_groups.groupby('chat_key')['is_from_me'].max().items():
         group, senders = groups[key], sent_by.get(key, {})
         known = you_wrote or any(h in saved for h in (*group.members, *senders))
-        messages = {}  # (name, or None and the handle) -> messages; one person can have several handles
-        for handle in group.members or senders:
-            who = (saved[handle], '') if handle in saved else (None, normalize_handle(handle))
-            messages[who] = messages.get(who, 0) + senders.get(handle, 0)
-        label = _group_label(group, [(name, n) for (name, _), n in messages.items()], first_names)
-        rows[key] = (label, label == group.display_name, len(messages), None if known else 'unknown_group')
+        # Messages per person: somebody can be in a group with a number and with an email
+        names = {people.get(h, h): saved.get(h) for h in group.members or senders}
+        messages = dict.fromkeys(names, 0)
+        for handle, n in senders.items():
+            if people.get(handle, handle) in messages:
+                messages[people.get(handle, handle)] += n
+        shown = [(None if str(name).lower() in excluded else name, messages[who]) for who, name in names.items()]
+        label = _group_label(group, shown, first_names)
+        rows[key] = (label, label == group.display_name, len(names), None if known else 'unknown_group')
     return pd.DataFrame.from_dict(rows, orient='index', columns=['name', 'named', 'members', 'reason'], dtype=object)
 
 
@@ -365,17 +434,17 @@ def name_conversations(df, groups, mappings, first_names=None):
 
     Returns (df, dropped) where dropped is a DataFrame [message_id, year, reason, is_group].
     """
-    saved = {h: n for h, n in mappings.items() if n != h and not is_phone_or_code(n)}
+    saved, people = saved_names(mappings), identify_people(mappings)
+    excluded = {name.lower() for name in EXCLUDED_CONTACTS}
     is_group, key = df['is_group'], df['chat_key']
-    direct = _direct_chats(df[~is_group], saved)
-    group = _group_chats(df[is_group], groups, saved, first_names or {})
+    direct = _direct_chats(df[~is_group], saved, people)
+    group = _group_chats(df[is_group], groups, saved, people, first_names or {}, excluded)
 
     if direct['reason'].notna().all() and group['reason'].notna().all() and (direct['reason'] == 'one_sided').any():
         print("No two-way conversations yet: counting one-sided chats with saved contacts instead.")
         direct.loc[direct['reason'] == 'one_sided', 'reason'] = None
 
     sender = df['contact_id'].map(saved).astype(object)
-    excluded = {name.lower() for name in EXCLUDED_CONTACTS}
     if excluded:
         for chats in (direct, group):
             left_out = chats['reason'].isna() & chats['name'].map(lambda name: str(name).lower() in excluded).astype(bool)
@@ -403,22 +472,18 @@ def prompt_for_unresolved(df, mappings: dict, top_n: int = 30):
 
 
 def warn_shared_names(df, book, mappings):
-    """Warn when one name is backed by several Contacts cards with overlapping activity (possibly
-    two different people merged under one name)."""
+    """Say so when one name stands for several Contacts cards: usually one person who has two, but it
+    can be two people. Cards that repeat a number are one card, see ContactBook.add."""
     index = index_contacts(book.names)
-    direct = df.loc[~df['is_group'], ['contact_name', 'contact_id', 'datetime']]
+    direct = df.loc[~df['is_group'], ['contact_name', 'contact_id']]
     cards = {}
     for handle in direct['contact_id'].dropna().unique():
         key = resolve_contact_key(handle, book.names, index)
         if key is not None and mappings.get(handle) == book.names[key]:  # not renamed by an override
             cards[handle] = book.card_ids[key]
-    direct = direct.assign(card=direct['contact_id'].map(cards)).dropna(subset=['card'])
-    several = direct.groupby('contact_name')['card'].nunique()
-    for name in several[several > 1].index:
-        spans = direct[direct['contact_name'] == name].groupby('card')['datetime'].agg(['min', 'max', 'size'])
-        spans = spans.sort_values('min')
-        # A card overlaps if it starts before an earlier card's activity ended
-        if (spans['min'] < spans['max'].cummax().shift(1)).any():
-            sizes = ' + '.join(f"{n:,}" for n in spans['size'].sort_values(ascending=False))
-            print(f"  Note: '{name}' combines {len(spans)} Contacts cards with overlapping activity "
-                  f"({sizes} msgs). If they are different people, split them in contacts_overrides.json.")
+    sizes = direct.assign(card=direct['contact_id'].map(cards)).groupby(['contact_name', 'card']).size()
+    for name, of_card in sizes.groupby(level='contact_name'):
+        if len(of_card) > 1:
+            parts = ' + '.join(f"{n:,}" for n in sorted(of_card, reverse=True))
+            print(f"  Note: '{name}' combines {len(of_card)} Contacts cards ({parts} messages). If they are different "
+                  "people, give one of them another name in contacts_overrides.json.")

@@ -92,10 +92,8 @@ def test_small_history(ran, name):
     want, stats = run.expected, run.stats
     assert run.report.exists() and len(run.html) > 2000
     if "never_wrote" in name:
-        # One-sided chats do not count, but the group does
-        assert stats["group"]["total"] == 12 and stats["total_sent"] == 0
-        assert stats["direct"]["total"] in (0, 12)
-        return
+        # A one-sided chat does not count next to a group that does
+        assert (stats["group"]["total"], stats["direct"]["total"], stats["total_sent"]) == (12, 0, 0)
     assert (stats["total_messages"], stats["total_sent"], stats["total_received"]) == (want["total"], want["sent"], want["received"])
     assert stats["direct"]["people"] == want["direct"]["people"] and stats["group"]["chats"] == want["group"]["chats"]
     assert stats["words_sent"] == want["words_sent"]
@@ -115,13 +113,11 @@ def tiny_one_received(folder):
 
 @pytest.mark.runs("tiny_one_received")
 def test_a_single_unanswered_message(ran):
-    """Whether it counts is a matter of taste; a crash is not."""
-    run = ran["tiny_one_received"]
-    assert "Traceback" not in run.said
-    if run.code == 0:
-        assert run.stats["total_messages"] == 1
-    else:
-        assert len(run.said.strip()) > 20
+    """When nothing else counts, one-sided chats with saved people do."""
+    run = ran["tiny_one_received"].ok()
+    assert "one-sided" in run.said
+    assert (run.stats["total_messages"], run.stats["total_received"]) == (1, 1)
+    assert set(run.messages["contact_name"]) == {"Ana Castellan"}
 
 
 @named_run

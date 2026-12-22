@@ -2,6 +2,7 @@
 import os
 import re
 import sqlite3
+import sys
 
 import pytest
 
@@ -80,7 +81,25 @@ def test_not_a_messages_database(tmp_path, content):
             conn.execute("CREATE TABLE recipes (id INTEGER)")
         conn.commit()
         conn.close()
-    explained(run_main(tmp_path, home=tmp_path / "home"), r"empty|not a|no messages|cannot be read|Messages")
+    explained(run_main(tmp_path, home=tmp_path / "home"), {
+        "nothing": "Open the Messages app", "no rows": "Open the Messages app", "text": "not a Messages database",
+        "another database": "Open the Messages app", "a folder": "cannot be read"}[content])
+
+
+@pytest.mark.background
+def test_db_option_with_another_database(tmp_path):
+    conn = sqlite3.connect(tmp_path / "recipes.db")
+    conn.execute("CREATE TABLE recipes (id INTEGER)")
+    conn.close()
+    explained(run_main(tmp_path, "--db", str(tmp_path / "recipes.db"), mac=small()), "recipes.db is not a Messages database", "copy of chat.db")
+
+
+@pytest.mark.background
+def test_check_on_an_empty_database(tmp_path):
+    db = tmp_path / "home/Library/Messages/chat.db"
+    db.parent.mkdir(parents=True)
+    db.write_bytes(b"")
+    explained(run_main(tmp_path, "--check", home=tmp_path / "home"), "Open the Messages app")
 
 
 @pytest.mark.background
@@ -101,7 +120,7 @@ def test_unknown_option(tmp_path):
     assert run.code == 2 and "usage" in run.said.lower()
 
 
-@pytest.mark.parametrize("package", ["pandas", "numpy", "plotly", "sklearn", "emoji", "pyarrow"])
+@pytest.mark.parametrize("package", ["pandas", "numpy", "sklearn", "emoji", "pyarrow"])
 @pytest.mark.background
 def test_missing_package(tmp_path, package):
     explained(run_main(tmp_path, mac=small(), env={"FAKEMAC_MISSING": package}), "install", r"\./wrapped|requirements\.txt|pip")
@@ -134,6 +153,72 @@ def test_output_folder_that_cannot_be_written(tmp_path):
         locked.chmod(0o755)
 
 
+@pytest.mark.skipif(os.getuid() == 0, reason="root can write everywhere")
+@pytest.mark.parametrize("args", [(), ("--check",)])
+@pytest.mark.background
+def test_existing_output_folder_that_is_read_only(tmp_path, args):
+    """The data folder in it can be written, the folder for the report cannot."""
+    out = tmp_path / "out"
+    (out / "data").mkdir(parents=True)
+    out.chmod(0o555)
+    try:
+        explained(run_main(tmp_path, *args, mac=small(), env={"WRAPPED_OUTPUT_DIR": str(out)}, drop_env=["WRAPPED_DUMP_INPUTS"]),
+                  re.escape(str(out)), "WRAPPED_OUTPUT_DIR")
+    finally:
+        out.chmod(0o755)
+
+
+@pytest.mark.background
+def test_a_disk_that_fills_up(tmp_path):
+    """The system refuses to write more than 1,500 bytes to a file, too little for the statistics."""
+    out = tmp_path / "output"
+    (out / "data").mkdir(parents=True)
+    (out / "wrapped.html").write_text("the last report")
+    limit = "import resource, runpy, signal, sys; resource.setrlimit(resource.RLIMIT_FSIZE, (1500, 1500)); " \
+            "signal.signal(signal.SIGXFSZ, signal.SIG_IGN); sys.argv = sys.argv[2:]; " \
+            "sys.path.insert(0, sys.argv[0].rpartition('/')[0]); runpy.run_path(sys.argv[0], run_name='__main__')"
+    explained(run_main(tmp_path, mac=small(), prefix=[sys.executable, "-c", limit], drop_env=["WRAPPED_DUMP_INPUTS"]),
+              "could not be saved", "too large", "WRAPPED_OUTPUT_DIR")
+    assert (out / "wrapped.html").read_text() == "the last report"
+
+
+def test_half_a_page_is_never_left_behind(tmp_path, monkeypatch, capsys):
+    """The disk is full in the middle of the page itself: the last report survives."""
+    import config
+    import main
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    assert main._write_page("the last report", "wrapped.html").read_text() == "the last report"
+
+    def full(path, text, **options):
+        with open(path, "w") as f:
+            f.write(text[:5])
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(type(tmp_path), "write_text", full)
+    with pytest.raises(OSError):
+        main._write_page("the new report", "wrapped.html")
+    assert [(f.name, f.read_text()) for f in tmp_path.iterdir()] == [("wrapped.html", "the last report")]
+
+
+@pytest.mark.background
+def test_the_output_is_private(tmp_path):
+    """Other accounts on the same Mac cannot open the folder with the messages."""
+    run = run_main(tmp_path, mac=small()).ok()
+    assert [oct(p.stat().st_mode & 0o777) for p in (run.output, run.output / "data")] == ["0o700", "0o700"]
+
+
+@pytest.mark.background
+def test_a_terminal_without_unicode(tmp_path):
+    run = run_main(tmp_path, home=small().write(tmp_path / "home", address_book=False)["home"], env={"PYTHONIOENCODING": "ascii"}).ok()
+    assert "Unsaved ?1234" in run.out
+
+
+@pytest.mark.background
+def test_a_failed_download_is_quiet(tmp_path):
+    """Without NLTK's word list and without network there is one note, not NLTK's own errors."""
+    run = run_main(tmp_path, mac=small(), env={"NLTK_DATA": str(tmp_path / "none")}).ok()
+    assert "nltk_data" not in run.said and "word list" in run.out
+
+
 @pytest.mark.background
 def test_a_bad_overrides_file_is_ignored_with_a_note(tmp_path):
     small().write(tmp_path / "home")
@@ -153,3 +238,33 @@ def test_a_damaged_address_book_only_costs_the_names(tmp_path):
     (paths["address_book"] / "AddressBook-v22.abcddb").write_text("garbage" * 500)
     run = run_main(tmp_path, home=tmp_path / "home").ok()
     assert run.stats["total_messages"] == 16
+    assert "damaged" in run.said
+
+
+@pytest.mark.parametrize("args", [(), ("--check",)])
+@pytest.mark.background
+def test_one_of_two_address_books_is_damaged(tmp_path, args):
+    m = small()
+    m.card("Ben", "Okoro", ["+12025550102"], source=1)
+    book = m.write(tmp_path / "home")["address_book"]
+    next(book.glob("Sources/*/*.abcddb")).write_text("garbage" * 500)
+    run = run_main(tmp_path, *args, home=tmp_path / "home")
+    assert run.code == 0 and "1 more address book could not be read" in run.out
+
+
+@pytest.mark.background
+def test_no_address_book_is_not_a_matter_of_permission(tmp_path):
+    small().write(tmp_path / "home", address_book=False)
+    run = run_main(tmp_path, home=tmp_path / "home").ok()
+    assert "No contacts were found" in run.out and "Full Disk Access" not in run.said
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root can read everything")
+@pytest.mark.background
+def test_an_address_book_that_is_not_allowed(tmp_path):
+    book = small().write(tmp_path / "home")["address_book"]
+    book.chmod(0)
+    try:
+        assert "Full Disk Access" in run_main(tmp_path, home=tmp_path / "home").ok().out
+    finally:
+        book.chmod(0o755)

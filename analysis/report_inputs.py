@@ -24,7 +24,7 @@ from analysis.people import (
     get_top_contacts_alltime,
     get_top_contacts_by_year,
 )
-from analysis.summary import build_stats, count_excluded, find_mismatches, split_direct_group
+from analysis.summary import TOP_GROUP_FIELDS, build_stats, count_excluded, find_mismatches, split_direct_group
 from analysis.temporal import get_hour_day_heatmap, get_longest_streaks, get_peak_hours_by_year, get_yearly_volume
 from config import DATA_DIR, MIN_MESSAGES_FOR_SENTIMENT, MIN_RESPONSES_FOR_RESPONSE_STATS, TIMEZONE, WrappedError
 from visualize import (
@@ -131,7 +131,7 @@ def build_report_inputs(df_all, drop_log, year=None):
         total_received=stats['total_received'],
         total_contacts=stats['total_contacts'],
         top_contacts=top_contacts,
-        top_groups=pd.DataFrame(stats['group']['top']),
+        top_groups=pd.DataFrame(stats['group']['top'], columns=TOP_GROUP_FIELDS),
         charts=charts,
         phrases_df=phrases,
         emojis_df=emoji_counts,
@@ -144,22 +144,6 @@ def build_report_inputs(df_all, drop_log, year=None):
         focus_year=focus_year,
         stats=stats,
     )
-
-
-def build_story_inputs(report_kwargs, df_all):
-    """(keyword arguments, rows of the period, rows of every year) for story.generate_story.
-
-    The story is about one-on-one chats; it only mentions how many messages were in groups.
-    """
-    direct_all, _ = split_direct_group(df_all)
-    year = report_kwargs['focus_year'] if report_kwargs['year_mode'] else None
-    direct = direct_all if year is None else direct_all[direct_all['year'] == year]
-    full = report_kwargs['stats']
-    stats = build_stats(direct, mode=full['mode'], focus_year=year, excluded=full['excluded'],
-                        streaks=get_longest_streaks(direct))
-    stats['excluded']['group_chat_msgs'] = full['group']['total']
-    totals = {k: stats.get(k, 0) for k in ('total_messages', 'total_sent', 'total_received', 'total_contacts')}
-    return {**report_kwargs, **totals, 'stats': stats}, direct, direct_all
 
 
 def _chart(build, data, **options):

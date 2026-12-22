@@ -126,12 +126,13 @@ def test_words_sent(stats, want):
 
 
 def test_top_emoji(stats, want):
-    assert {k: stats["top_emoji"][k] for k in ("emoji", "count")} in want["top_emoji"]
+    assert {k: stats["top_emoji"][k] for k in ("emoji", "count", "texts")} in want["top_emoji"]
 
 
 def test_every_emoji(run, want):
-    shown = run.inputs["emojis_df"].groupby("emojis")["count"].sum().to_dict()
-    assert {k: int(v) for k, v in shown.items()} == want["emojis_sent"]
+    for column, key in (("count", "emojis_sent"), ("texts", "emoji_texts")):
+        shown = run.inputs["emojis_df"].groupby("emojis")[column].sum().to_dict()
+        assert {k: int(v) for k, v in shown.items()} == want[key]
 
 
 def test_reply_times_are_direct_only(stats, want):
@@ -231,18 +232,17 @@ def test_people_over_time_chart_is_direct_only(run, want):
 # fakemac's reason -> the report's key
 EXCLUDED = {"reaction": "reactions", "sticker_or_app_update": "stickers_app_updates", "one_sided": "one_sided_msgs",
             "unnamed": "unnamed_contact_msgs", "self_chat": "self_chat_msgs", "unknown_group": "unknown_group_msgs",
-            "event": "system_events", "empty": "empty_msgs", "scheduled": "scheduled_msgs", "future": "future_msgs",
+            "event": "system_events", "empty": "empty_msgs", "unsent": "unsent_msgs", "not_sent": "not_sent_msgs", "scheduled": "scheduled_msgs", "future": "future_msgs",
             "orphan": "no_chat_msgs", "duplicate": "duplicates"}
 
 
 def left_out(run, kind=None):
-    """{key: rows} from the generator's list. A row filed in two chats is one duplicate."""
+    """{key: rows} from the generator's list."""
     out = Counter()
     for r in run.mac.rows:
         if (run.year is None or r.local.year == run.year) and kind in (None, r.convo.kind if r.convo else "direct"):
             if r.outcome != "counted":
                 out[EXCLUDED[r.outcome]] += 1
-            out["duplicates"] += r.joins - 1
     return {k: v for k, v in out.items() if v}
 
 
@@ -256,9 +256,10 @@ def test_left_out_by_kind_of_chat(run, stats):
 
 
 def test_every_row_is_either_counted_or_explained(run, stats):
-    if run.year is None:
-        double = sum(r.joins - 1 for r in run.mac.rows)
-        assert stats["total_messages"] + sum(stats["excluded"].values()) == len(run.mac.rows) + double
+    """Also the ones that are filed in two chats."""
+    rows = [r for r in run.mac.rows if run.year in (None, r.local.year)]
+    assert any(r.joins > 1 for r in rows) or run.year == 2025
+    assert stats["total_messages"] + sum(stats["excluded"].values()) == len(rows)
 
 
 def test_counted_groups_are_not_listed_as_left_out(stats):

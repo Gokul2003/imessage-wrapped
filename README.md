@@ -1,8 +1,9 @@
 # iMessage Wrapped
 
 A year in review of your Messages, in the style of Spotify Wrapped. It reads the message history
-on your Mac and makes a click-through story: your number one, top five, streaks, busiest day,
-favorite hours, emoji, phrases, reply times and more. A longer report with charts comes with it.
+on your Mac and makes two HTML pages: a story of full-screen cards to click through, and a long
+report with every number behind it. Your top people and group chats, streaks, busiest days,
+favorite hours, emoji, phrases, reply times and more, with the photos from your contacts.
 
 **Private by design.** Everything runs on your Mac. Your messages and contacts are only read,
 never changed, and never sent anywhere. The internet is used once, to download the Python
@@ -19,7 +20,7 @@ cd imessage-wrapped
 ```
 
 The first run sets itself up (a minute or two, about 500 MB in this folder), then your story
-opens in the browser. Tap or click right for next and left for back. If macOS offers to install the "Command Line Developer Tools", accept: they
+opens in the browser. If macOS offers to install the "Command Line Developer Tools", accept: they
 contain both `git` and Python.
 
 **Using an AI coding agent on your Mac (Codex, Claude Code, ...)?** Give it this repo's link and say
@@ -46,52 +47,71 @@ You can turn the switch off again afterwards.
 | `./wrapped --year 2024` | One calendar year |
 | `./wrapped --all-time` | Your whole history |
 | `./wrapped --check` | No report, only checks that everything is ready |
-| `./wrapped --no-open` | Makes the report without opening it |
+| `./wrapped --no-open` | Makes the pages without opening them |
+| `./wrapped --no-photos` | Shows initials instead of contact and group photos |
 | `./wrapped --db PATH` | Reads another copy of `chat.db`, for example from a backup |
 
-Stories are saved as `output/story_2024.html` (one year) or `output/story.html` (all time), and the long
-reports beside them as `wrapped_2024.html` and `wrapped.html`.
+The story is saved as `output/story_2024.html` (one year) or `output/story.html` (all time), the long
+report as `output/wrapped_2024.html` or `output/wrapped.html`. The last card of the story links to the
+report, so keep the two files together. Tap or click the right side of a card for the next one and
+the left side to go back; the arrow keys and swiping work too.
+
+Photos of people and groups come from Contacts and Messages on this Mac and are stored inside the
+pages. Add `--no-photos` if you want to share a page without faces. Names still appear in it.
 
 ## What is counted
 
 **A message** is one text, photo, video, voice message or other attachment that you sent or
 received. These are not counted: tapbacks and reactions, stickers placed on a message, notices
-such as "Ana named the conversation", scheduled messages that have not gone out yet, and second
-copies of the same message.
+such as "Ana named the conversation", unsent messages, messages that could not be sent, scheduled
+messages that have not gone out yet, and second copies.
+
+- A second copy is the same text from the same person on another service: an iMessage that did not
+  arrive and was sent again by RCS or SMS within an hour, or two copies within two minutes.
+- Reactions from Android phones arrive as ordinary texts. They are recognized in English
+  (`Liked “...”`) and as an emoji (`👍 to “...”`), not in other languages.
+- Sent messages whose text is missing from the database count as messages without words.
 
 **Individual chats** are conversations with one other person. Someone who is not in your contacts
 is included when you really talked (at least 3 messages each way) and is shown as "Unsaved" with
-the last 4 digits. Chats where nearly everything goes one way, short codes, businesses and notes to
-yourself are left out.
+the last 4 digits. Chats where nearly everything goes one way, unsaved short codes, businesses and
+notes to yourself are left out.
 
 **Group chats** are conversations with two or more other people. A group is included when you ever
 wrote in it or when at least one member is in your contacts. A group without a name is shown by its
-most active members.
+most active members. iMessage, SMS and RCS copies of a group are one group when the people and the
+name are the same; an SMS or RCS copy may lack the name.
 
 | Number | Individual | Group |
 | --- | :---: | :---: |
 | Total, sent, received, per day, busiest day, hours, weekdays, words, emoji, phrases | yes | yes |
-| Top people, streaks, balance, reply times, mood, other facts about a person | yes | |
+| Top people, streaks, balance, reply times, other facts about a person | yes | |
 | Top groups, most active person across your groups | | yes |
 
-In the long report the big total is individual plus group messages. The story covers your individual
-chats and shows the group total next to them. A person's number is what the two of you wrote to each
-other directly. Times are in your Mac's time zone.
+So the big total is always individual plus group messages, and a person's number is what the two
+of you wrote to each other directly. Times are in your Mac's time zone.
 
 ## Your data
 
 - `output/` holds the reports and, in `output/data/`, a readable copy of your messages for the
-  statistics. Git ignores it. Look through a report before you share it: it contains names.
+  statistics. Git ignores it, and other accounts on your Mac cannot open it. Look through a report
+  before you share it: it contains names.
+- iCloud uploads what is in a synced Desktop or Documents folder. Keep this folder somewhere else,
+  such as your home folder, if you do not want a copy of the reports there.
 - To start over or remove everything, delete `output/` and `venv/`, or the whole folder.
 
 ## Names and exclusions
 
-Names come from your Mac's contacts. To correct a name, or to merge two numbers of one person,
-create `contacts_overrides.json` in this folder (Git ignores it too):
+Names come from your Mac's contacts. To change them, create `contacts_overrides.json` in this folder
+(Git ignores it too):
 
 ```json
-{ "+1 555 555 0123": "Jane Doe", "jane@example.com": "Jane Doe" }
+{ "Jane Old-Name": "Jane Doe", "+1 555 555 0123": "Jane Doe", "jane@example.com": "Jane Doe" }
 ```
+
+A name on the left renames that person everywhere. A number or email on the left names only that
+number or email, which is how you merge two numbers of one person, or separate two people who have
+the same name.
 
 To leave people or groups out, add their names to `EXCLUDED_CONTACTS` in `config.py`.
 
@@ -121,7 +141,7 @@ venv/bin/python -m pytest
 
 The tests use an invented Mac with invented people, never your data. To see a report from it,
 run `venv/bin/python tests/fakemac.py /tmp/fakemac` and then the command it prints.
-`python main.py` takes the same options as `./wrapped`, except that it covers all time unless you
+`venv/bin/python main.py` takes the same options as `./wrapped`, except that it covers all time unless you
 pass `--year`, and opens the report only with `--open`.
 
 ## Credits

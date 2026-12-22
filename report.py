@@ -1,58 +1,49 @@
-"""Generate the final HTML report: a dark, Wrapped-style one-page story.
+"""The long report: one scrolling page with every number, in the look of the story (story/).
 
-The page is fully self-contained. Plotly is inlined from the installed plotly
-package, icons are emoji or inline SVG, and a Content-Security-Policy blocks any
-network request. Every section is built by its own function and wrapped in
-_safe(), so one bad input can only drop that section, never the whole page.
+The page is a single file without scripts: charts are HTML and SVG, icons are inline, photos are data
+URIs, and a Content-Security-Policy blocks everything else. Each section is one function that returns
+its markup, or '' when its numbers are missing; a section that fails is left out, never the page.
+
+Every section says which messages it is about: all of them, one-on-one chats, or group chats.
 """
 import calendar
 import datetime as _dt
 import html as _html
-import json
 import math
 import re
 import sys
+import unicodedata
+from types import SimpleNamespace
 
 import pandas as pd
-import plotly.graph_objects as go
-from plotly.utils import PlotlyJSONEncoder
 
-from config import OUTPUT_DIR
-import visualize as viz
+from config import MIN_TWO_WAY_RATIO, OUTPUT_DIR, UNSAVED_MIN_EACH_WAY
 
-# Kept for backwards compatibility with anything importing report.COLORS
-COLORS = {
-    'green': '#1ED760', 'pink': '#FF5E8A', 'violet': '#B57BFF', 'amber': '#FFC04D',
-    'cyan': '#3DD9EB', 'orange': '#FF8A4C', 'sent': viz.SENT, 'received': viz.RECEIVED,
-}
+WORDS_PER_NOVEL = 80000     # as in the story
 
 # ---------------------------------------------------------------------------
-# Formatting helpers. None in -> None out; callers omit the element on None.
+# Formatting helpers, also used by the story. None in -> None out; callers leave the element out.
 # ---------------------------------------------------------------------------
 
 def esc(s):
     return _html.escape('' if s is None else str(s), quote=True)
 
 
+_EMAIL = re.compile(r'[^\s@]+@[^\s@]+\.[^\s@]+')
+
+
 def mask_name(name):
-    """Display name for a contact. Email handles become 'Unsaved contact'."""
-    if name is None:
+    """The name to show for a person. An email address is never shown."""
+    if name is None or (not isinstance(name, str) and pd.isna(name)):
         return None
-    try:
-        if pd.isna(name):
-            return None
-    except (TypeError, ValueError):
-        pass
     s = str(name).strip()
     if not s:
         return None
-    return 'Unsaved contact' if '@' in s else s
+    return 'Unsaved contact' if _EMAIL.search(s) else s
 
 
 def num(v):
     """float(v), or None for None/NaN/inf/non-numeric."""
-    if v is None:
-        return None
     try:
         f = float(v)
     except (TypeError, ValueError):
@@ -87,26 +78,18 @@ def fmt_pct(v):
     return f"{n:.1f}%" if abs(n) < 10 else f"{n:.0f}%"
 
 
-def fmt_min(m):
-    n = num(m)
+def fmt_dur(minutes):
+    """A reply time as the story shows it: '22 sec', '2 min', '1.5 hours'."""
+    n = num(minutes)
     if n is None or n < 0:
         return None
-    if n < 1:
-        return '<1 min'
-    if round(n) < 60:
+    sec = n * 60
+    if sec < 90:
+        return f"{max(1, int(round(sec)))} sec"
+    if sec < 5400:
         return f"{int(round(n))} min"
-    total = int(round(n))
-    return f"{total // 60} h {total % 60:02d} min"
-
-
-def fmt_dur(m):
-    """Like fmt_min, but shows seconds under a minute (for the reply duel)."""
-    n = num(m)
-    if n is None or n < 0:
-        return None
-    if n < 1:
-        return f"{max(1, int(round(n * 60)))} sec"
-    return fmt_min(n)
+    hours = f"{n / 60:.1f}"
+    return f"{hours[:-2] if hours.endswith('.0') else hours} hours"
 
 
 def fmt_hour(h):
@@ -121,17 +104,13 @@ def to_date(v):
     """Coerce str/date/datetime/Timestamp/datetime64 to datetime.date (or None)."""
     if v is None:
         return None
-    if isinstance(v, _dt.datetime):
-        return v.date()
-    if isinstance(v, _dt.date):
+    if isinstance(v, _dt.date) and not isinstance(v, _dt.datetime):
         return v
     try:
         ts = pd.Timestamp(v)
     except (TypeError, ValueError):
         return None
-    if ts is pd.NaT or pd.isna(ts):
-        return None
-    return ts.date()
+    return None if pd.isna(ts) else ts.date()
 
 
 def fmt_date(v):
@@ -156,1436 +135,798 @@ def fmt_range(a, b):
         return None
     if da == db:
         return fmt_date(da)
-    if da.year == db.year:
-        return f"{fmt_md(da)} – {fmt_date(db)}"
-    return f"{fmt_date(da)} – {fmt_date(db)}"
-
-
-_HEX = re.compile(r'^#[0-9A-Fa-f]{6}$')
-
-
-def _color(c, default='var(--axis)'):
-    return c if isinstance(c, str) and _HEX.match(c) else default
-
-
-_BAD_TOKEN = re.compile(r'(?<![A-Za-z])(?:-?inf|nan|NaN|NaT|None(?! of))(?![A-Za-z])')
-_EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
-
-
-def _clean_text(s):
-    """Sanitize generated prose; None if it still carries a broken number."""
-    if s is None:
-        return None
-    s = str(s)
-    s = _EMAIL.sub('Unsaved contact', s)
-    s = re.sub(r'(?<![A-Za-z])infx(?![A-Za-z])', 'far', s)
-    s = re.sub(r'(?<!\.)\.\.(?!\.)', '.', s)
-    s = s.strip()
-    if not s or _BAD_TOKEN.search(s):
-        return None
-    return s
-
-
-def _safe(fn, *args):
-    try:
-        return fn(*args) or ''
-    except Exception as e:  # one bad section must never kill the page
-        print(f"[report] warning: {fn.__name__} skipped ({type(e).__name__}: {e})", file=sys.stderr)
-        return ''
-
-
-def _get(d, key):
-    return d.get(key) if isinstance(d, dict) else None
-
-
-def _df(v):
-    return v if isinstance(v, pd.DataFrame) and not v.empty else None
-
-
-def _fig(charts, key):
-    f = charts.get(key) if isinstance(charts, dict) else None
-    return f if isinstance(f, go.Figure) and len(f.data) > 0 else None
-
-
-def _meta(fig):
-    try:
-        m = fig.layout.meta
-    except Exception:
-        return {}
-    return m if isinstance(m, dict) else {}
+    return f"{fmt_md(da) if da.year == db.year else fmt_date(da)} – {fmt_date(db)}"
 
 
 # ---------------------------------------------------------------------------
-# Static assets: CSS, chart helper, Plotly bundle
+# Looks. Palette, type and the chat bubbles are the story's.
 # ---------------------------------------------------------------------------
+
+CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'")
 
 CSS = """
-:root{
-  color-scheme:dark;
-  --bg:#0B0B12;--card:#15151F;--card-2:#1E1E2B;--line:rgba(255,255,255,.08);
-  --grid:#2A2A3A;--axis:#3A3A4D;
-  --ink:#F5F5F7;--ink-2:#C4C4D4;--muted:#A1A1B5;
-  --green:#1ED760;--pink:#FF5E8A;--violet:#B57BFF;--amber:#FFC04D;--cyan:#3DD9EB;--orange:#FF8A4C;
-  --sent:#3D8BFF;--recv:#9A9AAE;--on-accent:#0B0B12;
-  --accent:var(--green);
-  --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
-}
+:root{color-scheme:light;
+  --cobalt:#2B4BFF;--coral:#FF5A3C;--lime:#D4FF3A;--pink:#FF9BD2;--violet:#6B2BFF;--teal:#00C2A8;--sun:#FFC21A;--ink:#0E0E10;--cream:#FFF3E0;
+  --lilac:#C5CBFF;--line:color-mix(in srgb,currentColor 16%,transparent);
+  --m:clamp(12px,2.6vw,40px);--pad:clamp(16px,4vw,56px)}
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink-2);font:16px/1.55 var(--font);
-  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
-h1,h2,h3,p,ul,ol,figure{margin:0}
-ul,ol{padding:0;list-style:none}
-b,strong{color:var(--ink);font-weight:700}
-.wrap{max-width:1080px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
-.muted{color:var(--muted)}
-.num{font-variant-numeric:tabular-nums}
-:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+body{margin:0;overflow-x:clip;background:var(--cream);color:var(--ink);-webkit-font-smoothing:antialiased;
+  font:500 17px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+h1,h2,h3,p,ol,ul,dl,dd{margin:0;padding:0}
+ol,ul{list-style:none}
+b,h1,h2,h3{font-weight:800}
+small{font-size:15px;font-weight:500;line-height:1.35}
+.wrap{max-width:1040px;margin:0 auto;container-type:inline-size}
+.plain{padding:clamp(72px,10vw,136px) calc(var(--m) + var(--pad)) 0}
+.plain + .band{margin-top:clamp(72px,10vw,136px)}
 
-/* ---------- Hero ---------- */
-.hero{position:relative;padding:clamp(64px,13vw,160px) 0 clamp(56px,10vw,120px);
-  background:
-    radial-gradient(55% 65% at 0% 0%,rgba(30,215,96,.22),transparent 70%),
-    radial-gradient(55% 65% at 100% 100%,rgba(181,123,255,.22),transparent 70%),
-    var(--bg)}
-.hero .wrap{position:relative}
-.hero-art{position:absolute;right:clamp(16px,4vw,40px);top:50%;transform:translateY(-50%);width:min(34%,340px);height:auto;display:none}
-@media (min-width:900px){.hero-art{display:block}}
-.hero-top{display:flex;align-items:center;gap:14px;margin-bottom:clamp(20px,4vw,36px)}
-.hero-top svg{flex:none;width:44px;height:44px}
-.hero h1{font-size:13px;line-height:1;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--green)}
-.hero-range{font-size:clamp(18px,2.8vw,24px);font-weight:600;color:var(--ink);letter-spacing:-.01em;margin-bottom:10px}
-.hero-num{font-size:clamp(56px,16vw,136px);line-height:.9;font-weight:800;letter-spacing:-.045em;
-  font-variant-numeric:tabular-nums;color:var(--ink);margin:0 0 20px;
-  background:linear-gradient(100deg,var(--green) 0%,var(--cyan) 55%,var(--violet) 100%);
-  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
-.hero-sub{font-size:clamp(18px,2.6vw,22px);line-height:1.45;color:var(--ink-2);max-width:40ch}
-.hero-sub b{color:var(--ink)}
-.hero-pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
-@media (forced-colors:active){.hero-num{background:none;-webkit-text-fill-color:CanvasText}}
+/* type */
+h2,.big,h1,.end{font-weight:900;letter-spacing:-.045em;line-height:.95;text-wrap:balance}
+h2{font-size:clamp(35px,6.3cqi + 18px,84px);max-width:13em;overflow-wrap:anywhere}
+h3{font-size:22px;letter-spacing:-.02em;line-height:1.15}
+.big{display:block;font-size:min(var(--max,64px),100cqi/var(--em));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+b.big{white-space:nowrap}
+.scope{display:inline-block;margin-bottom:18px;padding:5px 12px 6px;border-radius:14px 14px 14px 0;background:var(--ink);color:var(--cream);font-size:15px;font-weight:700;line-height:1.2}
+.lede{margin-top:20px;text-wrap:pretty;max-width:34em;font-size:clamp(18px,2.2cqi,21px)}
+h2 ~ :not(.lede){margin-top:clamp(32px,5cqi,56px)}
+.n{font-size:clamp(20px,2.6cqi,26px);font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+bdi{overflow-wrap:anywhere}
+.nw{white-space:nowrap}
 
-.pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;
-  background:var(--card-2);color:var(--amber);font-size:13px;font-weight:600;line-height:1.2;
-  box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap}
-.pill.neutral{color:var(--ink-2)}
+/* the motif: a chat bubble with its tail on the left (received) or the right (sent) */
+.bub,.band{position:relative;border-radius:var(--r);background:var(--c)}
+.bub{--r:clamp(22px,3cqi,34px);--t:16px;--c:#fff}
+.bub.l,.band.l{border-bottom-left-radius:0}
+.bub.r,.band.r{border-bottom-right-radius:0}
+.bub::after,.band::after{content:"";position:absolute;bottom:0;width:var(--t);height:var(--t)}
+.bub.l::after,.band.l::after{right:calc(100% - .5px);background:radial-gradient(circle at 0 0,transparent calc(var(--t) - .5px),var(--c) var(--t))}
+.bub.r::after,.band.r::after{left:calc(100% - .5px);background:radial-gradient(circle at 100% 0,transparent calc(var(--t) - .5px),var(--c) var(--t))}
+.band{--r:clamp(32px,4.4vw,64px);--t:calc(var(--m)*.85);margin:var(--m);padding:clamp(48px,7vw,96px) var(--pad)}
+.coral{--c:var(--coral)}.violet{--c:var(--violet);color:var(--cream)}.pink{--c:var(--pink)}.ink{--c:var(--ink);color:var(--cream)}
+.violet h2{color:var(--lime)}
+.ink .scope,.violet .scope{background:var(--cream);color:var(--ink)}
 
-/* ---------- Slides ---------- */
-.slide{padding:clamp(48px,8vw,96px) 0;border-top:1px solid var(--line);
-  background:radial-gradient(60% 50% at 15% 0%,color-mix(in srgb,var(--accent) 16%,transparent),transparent),var(--bg)}
-.kicker{font-size:12px;line-height:1;font-weight:700;text-transform:uppercase;letter-spacing:.14em;color:var(--accent);margin-bottom:14px}
-.slide h2{font-size:clamp(28px,6vw,48px);line-height:1.05;font-weight:800;letter-spacing:-.03em;color:var(--ink);margin-bottom:16px;max-width:22ch}
-.lede{font-size:18px;line-height:1.5;color:var(--ink-2);max-width:60ch;margin-bottom:clamp(24px,4vw,40px)}
-.lede b{color:var(--ink)}
-.sub-h{font-size:18px;font-weight:700;color:var(--ink);letter-spacing:-.01em;margin:clamp(32px,5vw,48px) 0 14px}
-.note{font-size:13px;color:var(--muted);margin-top:10px}
+/* faces */
+.face{--av:48px;display:inline-flex;flex:none;align-items:center}
+.pile{display:flex;gap:6px}
+.pile .av{--av:clamp(36px,5cqi,48px)}
+.who{min-width:0;font-weight:700;line-height:1.2;letter-spacing:-.01em}
+.who small{display:block;margin-top:3px;letter-spacing:0;text-wrap:balance}
 
-/* ---------- Stat cards ---------- */
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--stat-min,180px)),1fr));gap:16px}
-.stats>*{min-width:0}
-.stat{background:var(--card);border-radius:20px;padding:20px 22px;box-shadow:inset 0 0 0 1px var(--line)}
-.stat-label{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);line-height:1.3}
-.stat-value{font-size:clamp(28px,7vw,44px);line-height:1.05;font-weight:800;letter-spacing:-.025em;
-  color:var(--accent,var(--ink));font-variant-numeric:tabular-nums;margin:10px 0 6px;overflow-wrap:anywhere}
-.stat-sub{font-size:14px;line-height:1.4;color:var(--ink-2)}
-.stat.wide{grid-column:1/-1}
-.stat.split-card{padding:24px;margin-bottom:16px}
-.split-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px}
-.split-head .r{text-align:right}
-.split-head .stat-value{color:var(--ink);margin-bottom:0}
+/* hero */
+.hero{--c:var(--cobalt);color:var(--cream);padding-top:clamp(22px,3vw,36px)}
+.hero .top{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700}
+.top svg{width:20px;fill:currentColor}
+h1{margin-top:clamp(40px,9cqi,88px);font-size:clamp(30px,6cqi,60px)}
+.total{--max:300px;margin:.02em 0 0 -.04em;padding-bottom:.14em;color:var(--lime);line-height:.9;letter-spacing:-.055em}
+.under{text-wrap:balance;line-height:1.2;font-size:clamp(20px,3.4cqi,32px);font-weight:800;letter-spacing:-.02em}
+.duo{display:flex;gap:20px;margin-top:clamp(36px,6cqi,64px)}
+.duo .bub{--max:clamp(44px,6vw,80px);container-type:inline-size;flex:var(--share) 1 0;min-width:300px;padding:22px 26px 24px;color:var(--ink);--c:var(--cream)}
+.duo .bub.r{--c:var(--coral)}
+.duo .big{margin:18px 0 4px}
+.duo p{font-weight:700;text-wrap:balance}
+
+/* who sent what */
+.talk{display:grid;gap:12px}
+.talk .bub{--max:clamp(44px,9vw,112px);container-type:inline-size;width:max(calc(var(--share)*100%),min(250px,100%));padding:clamp(18px,3cqi,32px) clamp(20px,3.4cqi,36px);font-weight:700;--c:var(--lilac)}
+.talk .bub.r{justify-self:end;--c:var(--cobalt);color:var(--cream)}
+.talk .big{margin:.06em 0 .1em}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(clamp(110px,22cqi,200px),1fr));gap:28px clamp(16px,3cqi,36px)}
+.facts>div{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:8px;padding-top:16px;border-top:2px solid currentColor;container-type:inline-size}
+.facts dt{max-width:15em;line-height:1.3}
+.facts .big{--max:56px;line-height:1}
+
+/* people */
+.star{--c:var(--violet);--max:160px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:clamp(20px,5cqi,56px);padding:clamp(24px,5cqi,56px);color:var(--cream)}
+.star>div{container-type:inline-size}
+.star .face{--av:clamp(120px,30cqi,300px)}
+.star .big{color:var(--lime);padding-bottom:.12em}
+.name{line-height:.92}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.pills:empty{display:none}
+.pills span{padding:7px 14px;border-radius:99px;background:var(--cream);color:var(--ink);font-size:15px;font-weight:700;line-height:1.2}
+.ranks li,.list li{display:grid;align-items:center;gap:0 16px;padding:12px 0;border-top:1px solid var(--line)}
+.ranks li{grid-template-columns:22px 48px minmax(0,5fr) minmax(0,8fr) 5em}
+.rank{font-weight:800;font-variant-numeric:tabular-nums}
+.ranks .who,.list .who{font-size:19px}
+.ranks b,.list b{font-size:19px;text-align:right;font-variant-numeric:tabular-nums}
+.bar i{display:block;height:16px;min-width:6px;border-radius:8px;background:var(--violet)}
+
+/* balance */
+.ends{display:grid;grid-template-columns:auto 1fr auto 1fr auto;gap:12px;margin-left:calc(26% + 16px);padding-right:calc(3.6em + 16px);font-size:15px;font-weight:600}
+.ends span:nth-child(2){text-align:right;padding-right:8px}.ends span:nth-child(4){padding-left:8px}
+.ends span:nth-child(odd){font-weight:800}
+.ropes{--row:60px;margin-top:8px!important}
+.ropes li{display:grid;grid-template-columns:26% minmax(0,1fr) 3.6em;align-items:center;gap:16px}
+.ropes b{text-align:right;font-size:19px;font-variant-numeric:tabular-nums}
+.rope{position:relative;height:var(--row);margin:0 24px;background:linear-gradient(var(--line),var(--line)) center/100% 2px no-repeat}
+.rope::before{content:"";position:absolute;inset:0 auto 0 calc(50% - 1px);width:2px;background:var(--ink)}
+.rope i{position:absolute;top:calc(50% - 8px);height:16px;background:var(--lilac)}
+.rope i.you{background:var(--cobalt)}
+.pos{position:absolute;top:50%;translate:-50% -50%;line-height:0}
+.pos .av{box-shadow:0 0 0 3px var(--cream)}
+
+/* groups */
+.first{display:flex;align-items:center;gap:clamp(18px,4cqi,44px)}
+.first>div{flex:1;min-width:0;container-type:inline-size}
+.first .face{--av:clamp(104px,24cqi,232px)}
+.first .big{--max:80px;margin-bottom:.14em}
+.list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:0 clamp(24px,5cqi,56px)}
+.list li{grid-template-columns:22px 48px minmax(0,1fr) auto;border-top-width:2px}
+.talker{--c:var(--ink);display:flex;align-items:center;gap:18px;width:fit-content;max-width:min(100%,620px);margin-left:auto;padding:18px 26px 18px 20px;color:var(--cream);font-size:19px;line-height:1.35}
+.talker .face{--av:72px}
+.talker p b{color:var(--lime)}
+
+/* over time */
+.cols{display:flex;gap:clamp(3px,1cqi,12px);height:clamp(260px,40cqi,400px)}
+.cols li{flex:1;min-width:0;display:flex;flex-direction:column;text-align:center;font-size:15px;font-weight:700}
+.cols div{flex:1;display:flex;flex-direction:column;justify-content:flex-end}
+.cols b{font-variant-numeric:tabular-nums;white-space:nowrap;margin:0 -8px 6px}
+.cols i{flex:none;height:calc((100% - 34px)*var(--h));border-radius:clamp(5px,1cqi,12px) clamp(5px,1cqi,12px) 0 0;
+  background:linear-gradient(to top,var(--cobalt) calc(var(--you)*100% - 1px),var(--cream) 0 calc(var(--you)*100% + 1px),var(--lilac) 0)}
+.cols li>span{padding-top:8px;border-top:2px solid var(--ink);margin:0 calc(clamp(3px,1cqi,12px)*-.5)}
+.best b{justify-self:center;align-self:center;padding:4px 10px;border-radius:12px 12px 12px 0;background:var(--ink);color:var(--cream)}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:18px!important;font-size:15px;font-weight:700}
+.key span::before{content:"";display:inline-block;width:14px;height:14px;margin-right:8px;border-radius:5px 5px 5px 0;vertical-align:-2px;background:var(--lilac)}
+.key .you::before{background:var(--cobalt);border-radius:5px 5px 0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:clamp(20px,3cqi,32px) 24px}
+.years{grid-template-columns:repeat(3,minmax(0,1fr))}
+.tiles>li{display:grid;grid-template:auto auto auto 1fr/auto minmax(0,1fr);column-gap:14px}
+.tiles .face{--av:64px;grid-row:1/5;align-self:start}
+.tiles .who{font-size:20px}
+.count{font-size:15px;font-variant-numeric:tabular-nums}
+.tiles .who small{margin:4px 0 2px;font-weight:700;white-space:nowrap}
+.more{grid-column:2/-1;margin-top:6px;font-size:15px;line-height:1.45}
+.lines li{display:grid;grid-template-columns:48px minmax(0,170px) minmax(0,1fr) 176px;align-items:center;gap:0 16px}
+.lines svg{display:block;width:100%;height:76px;fill:var(--cobalt);border-bottom:2px solid var(--ink)}
+.lines li + li{margin-top:16px}
+.lines .peak{fill:var(--coral)}
+.lines .top{display:block;white-space:nowrap;font-size:15px;font-weight:500}
+.lines .top b{font-size:19px;font-variant-numeric:tabular-nums}
+.axis{position:relative;height:24px;margin:8px 192px 0 250px!important;font-size:15px;font-weight:600}
+.axis span{position:absolute;translate:-50% 0}
+
+/* rhythm */
+.grid{display:grid;grid-template-columns:3em repeat(24,minmax(0,1fr));gap:clamp(2px,.4cqi,5px);align-items:center;font-size:15px;font-weight:600}
+.grid b{font-weight:700}
+.grid i{height:clamp(24px,4.4cqi,44px);border-radius:clamp(3px,.7cqi,8px);background:color-mix(in srgb,var(--cream) calc(8% + var(--v)*88%),var(--violet))}
+.grid .peak{background:var(--lime);outline:2px solid var(--lime)}
+.grid span{padding-top:4px}
+
+/* records */
+.cards{display:flex;flex-wrap:wrap;gap:24px}
+.cards>.bub{flex:1 1 280px;display:flex;flex-direction:column;align-items:flex-start;padding:26px 26px 28px;container-type:inline-size}
+.cards .scope{background:color-mix(in srgb,currentColor 14%,transparent);color:inherit}
+.day{--c:var(--ink);color:var(--cream)}.streak{--c:var(--sun)}.reply{--c:var(--teal)}
+.leaf{display:flex;flex-direction:column;align-items:center;align-self:stretch;margin:22px 0;border-radius:18px;overflow:hidden;background:var(--cream);color:var(--ink);font-weight:800}
+.leaf span:first-child{align-self:stretch;padding:9px;background:var(--coral);text-align:center}
+.leaf b{font-size:128px;font-weight:900;line-height:1;letter-spacing:-.06em}
+.leaf span:last-child{padding-bottom:14px}
+.streak .big{--max:168px;margin-top:22px;letter-spacing:-.06em}
+.with{display:flex;align-items:center;gap:12px;margin-top:auto;padding-top:20px;font-weight:700;line-height:1.25}
+.reply .bub{--c:var(--ink);--r:22px;margin-top:18px;padding:12px 20px 14px;color:var(--cream);font-weight:700}
+.reply .bub.l{--c:var(--cream);color:var(--ink);margin-top:22px}
+.reply .bub.r{align-self:flex-end;margin-bottom:22px}
+.reply .bub b{display:block;font-size:46px;font-weight:900;line-height:1;letter-spacing:-.05em}
+
+/* emoji */
+.giant{font-size:clamp(170px,36cqi,380px);line-height:1.1;margin:8px 0 0 -.06em!important}
+.next{justify-self:stretch}
+@media (min-width:761px){
+  .pink .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:40px;justify-items:start;align-content:center}
+  .pink .giant{grid-area:1/2/5/3;align-self:center;margin:0!important}
+}
+.emojis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 12px;margin-top:18px!important}
+.emojis span{display:block;font-size:clamp(40px,6cqi,56px);line-height:1.2}
+.emojis b{font-size:19px;font-variant-numeric:tabular-nums}
+
+/* insights */
+.notes{columns:3 280px;column-gap:24px}
+.notes>.bub{break-inside:avoid;margin:0 0 24px 0;padding:22px 24px 24px}
+.notes header{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+.notes small{display:block}
+.notes li{display:flex;gap:12px;margin-top:14px}
+.notes li .face{--av:40px}
+details{margin-top:4px!important}
+summary{display:inline-block;margin-bottom:24px;padding:10px 20px;border-radius:99px;background:var(--ink);color:var(--cream);font-weight:700;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+:focus-visible{outline:3px solid var(--cobalt);outline-offset:3px}
+
+/* ending */
+.end{font-size:clamp(29px,6.6cqi + 10px,76px)}
+.end span{display:block}
+.end em{display:block;font-style:normal;color:var(--lime)}
+.method{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:40px clamp(32px,6cqi,72px);margin-top:clamp(48px,8cqi,88px);font-size:15px}
+.method h2,caption{margin:0 0 14px;font-size:20px;font-weight:800;letter-spacing:-.02em;line-height:1.2;text-align:left}
+.method p{margin-top:10px!important}
+table{width:100%;border-collapse:collapse;align-self:start}
+thead :is(th,td){white-space:nowrap}
+th,td{padding:9px 0 9px 18px;border-top:1px solid var(--line);font-weight:500;text-align:right;vertical-align:top;font-variant-numeric:tabular-nums}
+tbody th{padding-left:0;text-align:left}
+thead :is(th,td){border:0;font-weight:700}
+
+@media (max-width:900px){
+  .ends{grid-template-columns:auto auto auto;justify-content:space-between}
+  .ends span:nth-child(even){display:none}
+}
+@media (max-width:760px){
+  .duo{flex-direction:column;align-items:flex-start;gap:14px}
+  .duo .bub{width:max(calc(var(--share)*100%),min(100%,270px));min-width:0;flex:none}
+  .duo .bub.r{align-self:flex-end}
+  .star{grid-template-columns:minmax(0,1fr)}
+  .star .face{grid-row:1;--av:min(56cqi,240px)}
+  .ranks li{grid-template-columns:22px 48px minmax(0,1fr) auto;row-gap:8px}
+  .ranks .bar{grid-area:2/3/3/5}
+  .ends{margin-left:0;padding-right:0}
+  .ropes{--row:50px}
+  .ropes .face{--av:42px}
+  .ropes li{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding-top:10px}
+  .ropes .rope{grid-area:2/1/3/3}
+  .facts>div:nth-child(odd):last-child{grid-column:1/-1;flex-direction:row-reverse;justify-content:flex-end;align-items:center;gap:18px}
+  .facts>div:nth-child(odd):last-child .big{font-size:56px}
+  .tiles{grid-template-columns:minmax(0,1fr);gap:0}
+  .tiles>li{grid-template:auto auto/48px minmax(0,1fr) auto;align-items:center;gap:0 16px;padding:10px 0;border-top:1px solid var(--line)}
+  .tiles .face{--av:48px;grid-row:1;align-self:center}
+  .more{margin-top:2px}
+  .tiles .who{font-size:19px}
+  .count{font-size:19px;font-weight:800}
+  .count span{display:none}
+  .lines li{grid-template-columns:44px minmax(0,1fr)}
+  .lines .face{--av:44px;grid-row:1/3}
+  .lines .top{grid-area:2/2}
+  .lines svg{grid-area:3/1/4/3;height:52px;margin-top:8px}
+  .axis.dense span:nth-last-child(even){display:none}
+  .axis{margin:8px 0 0!important}
+  .many b{visibility:hidden}
+  .many .best b{visibility:visible}
+  .dense li:nth-last-child(even)>span{color:transparent}
+}
 @media (max-width:480px){
-  .stats{--stat-min:140px !important;gap:12px}
-  .stat{padding:16px}
-  .stats>.stat:last-child:nth-child(odd){grid-column:1/-1}
-  .emoji-row{grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:10px}
+  .first{flex-direction:column;align-items:flex-start}
+  .first>div{flex:none;width:100%}
+  .cols li{font-size:13px}
+  :is(.ranks,.list) li{grid-template-columns:23px 42px minmax(0,1fr) auto;column-gap:12px}
+  :is(.ranks,.list) .face{--av:42px}
+  :is(.ranks,.list) .who{font-size:17px}
+  .talker{gap:14px;padding:16px 20px 16px 16px;font-size:17px}
+  .talker .face{--av:56px}
+  tbody th{width:100%}
+  th,td{padding-left:12px}
+  thead{font-size:13px}
+  .grid{grid-template-columns:2.4em repeat(24,minmax(0,1fr))}
 }
-
-/* ---------- Split bar (you vs them) ---------- */
-.split{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--card-2);--gap:var(--card)}
-.split.lg{height:14px}
-.split>span{flex-basis:0;min-width:2px}
-.split .you{background:var(--sent)}
-.split .them{background:var(--recv)}
-.split .you+.them{border-left:2px solid var(--gap)}
-.key{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--sent)}
-.key.them{background:var(--recv)}
-.cap{font-size:13px;color:var(--ink-2);margin-top:8px;font-variant-numeric:tabular-nums}
-.cap .sep{color:var(--muted);margin:0 6px}
-.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink-2);margin-top:12px}
-.legend li{display:inline-flex;align-items:center;gap:6px;min-width:0}
-.dot{display:inline-block;flex:none;width:10px;height:10px;border-radius:50%;background:var(--axis)}
-
-/* ---------- People ---------- */
-.spot{position:relative;background:var(--card);border-radius:20px;padding:clamp(22px,4vw,40px);
-  box-shadow:inset 0 0 0 1px var(--line);overflow:hidden;
-  background-image:radial-gradient(70% 90% at 100% 0%,color-mix(in srgb,var(--accent) 18%,transparent),transparent)}
-.spot-top,.pod-top{flex-wrap:wrap}
-.spot-rank{position:absolute;right:clamp(8px,3vw,40px);top:50%;transform:translateY(-50%);font-size:clamp(120px,22vw,260px);
-  line-height:1;font-weight:800;letter-spacing:-.06em;color:color-mix(in srgb,var(--accent) 14%,transparent);pointer-events:none;user-select:none}
-.spot>*:not(.spot-rank){position:relative}
-@media (max-width:640px){.spot-rank{display:none}}
-.spot-top{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--accent)}
-.medal{font-size:28px;line-height:1;letter-spacing:0}
-.spot-name{font-size:clamp(40px,10vw,72px);line-height:1;font-weight:800;letter-spacing:-.035em;color:var(--ink);
-  margin:16px 0 10px;overflow-wrap:anywhere}
-.spot-total{font-size:clamp(17px,2.4vw,20px);color:var(--ink-2);margin-bottom:20px}
-.spot-total b{font-variant-numeric:tabular-nums}
-.spot .split{max-width:640px}
-.spot-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
-.podium{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin-top:16px}
-.podium>*{min-width:0}
-.pod{background:var(--card);border-radius:20px;padding:22px 24px;box-shadow:inset 0 0 0 1px var(--line)}
-.pod-top{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
-.pod-name{font-size:clamp(24px,4vw,32px);line-height:1.1;font-weight:800;letter-spacing:-.02em;color:var(--ink);margin:12px 0 4px;overflow-wrap:anywhere}
-.pod-total{font-size:15px;color:var(--ink-2);margin-bottom:14px;font-variant-numeric:tabular-nums}
-.rows{display:grid;gap:6px;margin-top:16px}
-.row{display:grid;grid-template-columns:28px 10px minmax(0,220px) minmax(0,1fr) 76px;align-items:center;gap:14px;
-  background:var(--card);border-radius:14px;padding:12px 16px;box-shadow:inset 0 0 0 1px var(--line)}
-.row .rk{color:var(--muted);font-variant-numeric:tabular-nums;font-weight:700;text-align:right}
-.row .nm{color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.row .tt{color:var(--ink-2);font-variant-numeric:tabular-nums;text-align:right}
-.mag{height:8px;border-radius:999px;background:var(--card-2);overflow:hidden}
-.mag>span{display:block;height:100%;border-radius:999px}
-@media (max-width:560px){
-  .row{grid-template-columns:22px 10px minmax(0,1fr) auto;grid-template-areas:"rk dt nm tt" ". . mg mg";gap:8px 10px}
-  .row .rk{grid-area:rk}.row .dot{grid-area:dt}.row .nm{grid-area:nm}.row .tt{grid-area:tt}.row .mag{grid-area:mg}
+@media (max-width:360px){
+  .many:not(.dense) li>span>span{display:none}
+  .list li{grid-template-columns:14px 40px minmax(0,1fr) auto;column-gap:10px}
+  .list .face{--av:40px}
+  .list :is(.rank,.face){grid-row:1/3}
+  .list .who{display:contents;font-size:17px}
+  .list bdi{grid-area:1/3;align-self:end}
+  .list li>b{grid-area:1/4;align-self:end}
+  .list .who small{grid-area:2/3/3/5}
 }
-
-/* ---------- Balance ---------- */
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px}
-.chip{display:inline-flex;align-items:center;gap:8px;background:var(--card);border-radius:999px;padding:10px 16px;
-  font-size:14px;color:var(--ink-2);box-shadow:inset 0 0 0 1px var(--line);line-height:1.3}
-.chip b{color:var(--ink)}
-.bal{display:grid;gap:0;background:var(--card);border-radius:20px;padding:8px clamp(16px,3vw,28px);box-shadow:inset 0 0 0 1px var(--line)}
-.bal-row{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr) 72px;grid-template-areas:"nm bar pc" ". cap cap";
-  align-items:center;gap:6px 18px;padding:12px 0;border-bottom:1px solid var(--line)}
-.bal-row:last-child{border-bottom:0}
-.bal-row .nm{grid-area:nm;color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bal-row .barw{grid-area:bar;position:relative}
-.bal-row .barw::after{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink);opacity:.55;border-radius:2px}
-.bal-row .pc{grid-area:pc;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);font-weight:700}
-.bal-row .cap{grid-area:cap;margin-top:0}
-.bal-head{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr) 72px;gap:18px;font-size:12px;color:var(--muted);
-  text-transform:uppercase;letter-spacing:.08em;font-weight:600;padding:12px 0 4px}
-.bal-head .mid{text-align:center}
-.bal-head .r{text-align:right}
-@media (max-width:560px){
-  .bal-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"nm pc" "bar bar" "cap cap"}
-  .bal-head{display:none}
-}
-
-/* ---------- Panels, charts, tiles ---------- */
-.panel{background:var(--card);border-radius:20px;padding:clamp(14px,2.6vw,24px);box-shadow:inset 0 0 0 1px var(--line);margin-bottom:20px}
-.panel-head{display:flex;justify-content:space-between;align-items:baseline;gap:4px 16px;flex-wrap:wrap;margin-bottom:10px}
-.panel-head h3{font-size:17px;font-weight:700;color:var(--ink);letter-spacing:-.01em}
-.panel-head .note{margin:0}
-.chart-wrap{margin:0}
-.chart{width:100%;height:var(--h)}
-@media (max-width:480px){.chart{height:var(--hm,var(--h))}}
-.chart-fail{padding:24px 0;text-align:center}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--tile-min,160px)),1fr));gap:12px}
-@media (max-width:480px){
-  .tiles{--tile-min:140px !important}
-  .tiles.months{--tile-min:96px !important;gap:8px}
-  .tiles.months .tile{padding:12px}
-  .tiles.months .tile-name{font-size:16px;gap:6px}
-  .tiles.months .tile-count{font-size:12px}
-}
-.tiles>*{min-width:0}
-.tiles{margin-bottom:24px}
-.tile{background:var(--card);border-radius:14px;padding:16px;box-shadow:inset 0 0 0 1px var(--line)}
-.tile-k{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:20px;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);line-height:1.2}
-.tag{font-size:11px;line-height:1;letter-spacing:.04em;text-transform:none;color:var(--amber);background:var(--card-2);border-radius:999px;padding:4px 8px;font-weight:600;white-space:nowrap}
-.tile-name{display:flex;align-items:baseline;gap:8px;font-size:20px;line-height:1.15;font-weight:700;color:var(--ink);margin:12px 0 4px;overflow-wrap:anywhere;min-width:0}
-.tile-name .dot{transform:translateY(-2px)}
-.tile-name span:last-child{min-width:0}
-.tile-count{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
-.tile-more{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:13px;color:var(--ink-2);display:grid;gap:4px}
-.tile-more li{display:flex;gap:8px;min-width:0}
-.tile-more .r{color:var(--muted);font-variant-numeric:tabular-nums}
-.tile-more .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tile-more .c{color:var(--muted);font-variant-numeric:tabular-nums}
-
-/* ---------- Moments ---------- */
-.moments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
-.moments>*{min-width:0}
-.moment{background:var(--card);border-radius:20px;padding:clamp(20px,3vw,28px);box-shadow:inset 0 0 0 1px var(--line)}
-.moment .big{font-size:clamp(40px,8vw,64px);line-height:1;font-weight:800;letter-spacing:-.035em;color:var(--accent);font-variant-numeric:tabular-nums;margin:14px 0 8px}
-.moment .big small{font-size:.42em;letter-spacing:-.01em;color:var(--ink-2);font-weight:700;margin-left:6px}
-.moment .what{font-size:16px;color:var(--ink-2)}
-.duel{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
-.duel>div{background:var(--card);border-radius:20px;padding:clamp(20px,3vw,28px);box-shadow:inset 0 0 0 1px var(--line);min-width:0}
-.duel .big{font-size:clamp(34px,7vw,56px);line-height:1;font-weight:800;letter-spacing:-.03em;color:var(--ink);margin-top:12px;font-variant-numeric:tabular-nums}
-.duel .you .big{color:var(--cyan)}
-@media (max-width:480px){.duel{grid-template-columns:1fr}}
-
-/* ---------- Emoji ---------- */
-.emoji-top{display:flex;align-items:center;gap:24px;flex-wrap:wrap;margin-bottom:24px}
-.emoji-big{font-size:96px;line-height:1}
-.emoji-top .stat-value{margin:0 0 4px;color:var(--ink)}
-.emoji-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:12px}
-.emoji-cell{background:var(--card);border-radius:14px;padding:12px 8px;text-align:center;box-shadow:inset 0 0 0 1px var(--line)}
-.emoji-cell .e{font-size:40px;line-height:1.15}
-.emoji-cell .c{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:4px}
-
-/* ---------- Insights ---------- */
-.insights{columns:300px 3;column-gap:16px}
-.insight{display:block;width:100%;break-inside:avoid;margin:0 0 16px;background:var(--card);border-radius:20px;padding:24px;box-shadow:inset 0 0 0 1px var(--line)}
-.insight-k .nw{white-space:nowrap}
-.insight-k{font-size:12px;line-height:1.3;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--accent)}
-.insight-name{font-size:22px;line-height:1.15;font-weight:800;letter-spacing:-.02em;color:var(--ink);margin:10px 0 8px;overflow-wrap:anywhere}
-.insight-body{font-size:15px;line-height:1.55;color:var(--ink-2)}
-.insight-list{display:grid;gap:10px;margin-top:14px}
-.insight-list li{padding-top:10px;border-top:1px solid var(--line);font-size:14px;line-height:1.45}
-.insight-list b{display:block;font-size:16px}
-details.more{margin-top:12px}
-details.more>summary{display:inline-flex;align-items:center;gap:8px;cursor:pointer;list-style:none;padding:10px 18px;border-radius:999px;
-  background:var(--card-2);color:var(--ink);font-weight:600;font-size:14px;box-shadow:inset 0 0 0 1px var(--line)}
-details.more>summary::-webkit-details-marker{display:none}
-details.more>summary::after{content:"+";color:var(--accent);font-weight:800}
-details.more[open]>summary::after{content:"\\2212"}
-details.more>.insights{margin-top:16px}
-
-/* ---------- Legacy two-list sections ---------- */
-.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
-.pair>*{min-width:0}
-.list-card{background:var(--card);border-radius:20px;padding:24px;box-shadow:inset 0 0 0 1px var(--line)}
-.list-card h3{font-size:18px;color:var(--ink);font-weight:700}
-.list-card .note{margin:4px 0 12px}
-.list-card li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
-.list-card li .n{color:var(--ink);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.list-card li .v{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-.words{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:baseline}
-.words span{color:var(--ink);font-weight:700;line-height:1.2}
-
-/* ---------- Outro ---------- */
-.outro{padding:clamp(56px,9vw,112px) 0 clamp(40px,6vw,72px);border-top:1px solid var(--line);
-  background:radial-gradient(60% 60% at 50% 100%,rgba(30,215,96,.14),transparent 70%),var(--bg)}
-.outro-line{font-size:clamp(28px,5.5vw,48px);line-height:1.1;font-weight:800;letter-spacing:-.03em;color:var(--ink);max-width:22ch}
-.outro-line span{color:var(--green)}
-.method{margin-top:36px;max-width:75ch;font-size:13px;line-height:1.6;color:var(--muted)}
-.method h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--ink-2);margin-bottom:8px;font-weight:700}
-.method p+p{margin-top:6px}
-
-@media (prefers-reduced-motion:no-preference){
-  .stat,.tile,.insight,.pod,.moment,.emoji-cell{transition:transform .18s ease}
-  .stat:hover,.tile:hover,.insight:hover,.pod:hover,.moment:hover,.emoji-cell:hover{transform:translateY(-2px)}
-}
-@media print{.slide,.hero,.outro{break-inside:avoid-page}}
+@media print{.band,.bub,i,.av,svg{-webkit-print-color-adjust:exact;print-color-adjust:exact}.plain,.band{break-inside:avoid-page}}
 """
 
-WR_JS = """
-window.WR={plot:function(id,s){
-  var el=document.getElementById(id);if(!el)return;
-  function fail(){var p=document.createElement('p');p.className='muted chart-fail';p.textContent='Chart unavailable';
-    if(el.parentNode)el.parentNode.replaceChild(p,el);}
-  function put(o,path,v){var k=path.split('.'),i=0;for(;i<k.length-1;i++){if(typeof o[k[i]]!=='object'||o[k[i]]===null)o[k[i]]={};o=o[k[i]];}o[k[i]]=v;}
-  if(typeof Plotly==='undefined'){fail();return;}
-  try{
-    var layout=s.layout||{},data=s.data||[];
-    if(el.clientWidth<520){
-      var m=s.m||{};for(var k in m)put(layout,k,m[k]);
-      var r=s.mr||{};for(var j=0;j<data.length;j++)for(var q in r)put(data[j],q,r[q]);
-    }
-    var p=Plotly.newPlot(el,data,layout,{responsive:true,displayModeBar:false,scrollZoom:false,doubleClick:false,showTips:false});
-    if(p&&p.catch)p.catch(fail);
-  }catch(e){fail();}
-}};
-"""
 
-CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-       "img-src data: blob:; font-src data:; connect-src 'none'")
+# ---------------------------------------------------------------------------
+# Small pieces of markup
+# ---------------------------------------------------------------------------
 
-BUBBLE_SVG = (
-    '<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">'
-    '<defs><linearGradient id="wr-g" x1="0" y1="0" x2="1" y2="1">'
-    '<stop offset="0" stop-color="#1ED760"/><stop offset="1" stop-color="#3DD9EB"/></linearGradient></defs>'
-    '<path fill="url(#wr-g)" d="M32 6C17.1 6 5 16.3 5 29c0 7.1 3.8 13.4 9.7 17.6-.6 3.7-2.4 7-5.2 9.4 '
-    '5.2.3 10.2-1.4 14-4.6 2.7.7 5.5 1 8.5 1 14.9 0 27-10.3 27-23S46.9 6 32 6z"/>'
-    '<circle cx="20" cy="29" r="3.2" fill="#0B0B12"/><circle cx="32" cy="29" r="3.2" fill="#0B0B12"/>'
-    '<circle cx="44" cy="29" r="3.2" fill="#0B0B12"/></svg>'
-)
-
-HERO_ART = (
-    '<svg class="hero-art" viewBox="0 0 320 300" aria-hidden="true" focusable="false">'
-    '<rect x="0" y="0" width="196" height="52" rx="26" fill="#1E1E2B"/>'
-    '<rect x="96" y="70" width="224" height="52" rx="26" fill="#3D8BFF"/>'
-    '<rect x="0" y="140" width="150" height="52" rx="26" fill="#1E1E2B"/>'
-    '<rect x="56" y="210" width="264" height="52" rx="26" fill="#3D8BFF" opacity=".85"/>'
-    '<circle cx="36" cy="166" r="6" fill="#A1A1B5"/><circle cx="58" cy="166" r="6" fill="#A1A1B5" opacity=".7"/>'
-    '<circle cx="80" cy="166" r="6" fill="#A1A1B5" opacity=".45"/>'
-    '<text x="300" y="290" text-anchor="end" font-size="12" fill="#A1A1B5" '
-    'font-family="-apple-system,BlinkMacSystemFont,sans-serif">Delivered</text></svg>'
-)
-
-_PLOTLY_JS = None
+def _s(n, one, many=None):
+    """'1 message', '1,204 messages'."""
+    return f"{int(round(n)):,} {one if round(n) == 1 else many or one + 's'}"
 
 
-def _plotly_js():
-    """The installed plotly.js bundle (matches what plotly.py serializes), cached."""
-    global _PLOTLY_JS
-    if _PLOTLY_JS is None:
-        from plotly.offline import get_plotlyjs
-        _PLOTLY_JS = get_plotlyjs().replace('</script', '<\\/script')
-    return _PLOTLY_JS
+def _name(name):
+    """A name inside a sentence; bdi keeps Arabic and Hebrew names from turning the sentence around."""
+    return f'<bdi>{esc(name)}</bdi>'
+
+
+def _em(text):
+    """Roughly how wide a text is in the heavy display type, in em. CSS divides the room by it."""
+    wide = {'W': 1, 'F': 1}
+    return sum(.3 if c in " ,.'’-·ijlItf" else .9 if c in 'MWmw' else wide.get(unicodedata.east_asian_width(c), .63)
+               for c in str(text)) or 1
+
+
+def _big(text, tag='b', cls='big'):
+    """Text that is as large as its column allows (.big in the CSS). Only names (h3) break between words."""
+    em = max(_em(word) for word in str(text).split() or ['0']) if tag == 'h3' else _em(text)
+    return f'<{tag} class="{cls}" style="--em:{em:.2f}">{_name(text)}</{tag}>'
+
+
+def _face(ctx, name, photo=''):
+    """Photo or initials next to a name that is written out, so screen readers skip it."""
+    return f'<span class="face" aria-hidden="true">{ctx.avatar(name, photo)}</span>'
+
+
+def _facts(items):
+    """A row of plain figures. items: (value, text under it)."""
+    return '<dl class="facts">' + ''.join(
+        f'<div><dt>{esc(text)}</dt><dd>{_big(value)}</dd></div>' for value, text in items if value) + '</dl>'
+
+
+ALL, ONE, GROUP = 'All messages', 'One-on-one', 'Group chats'
+ONE_ON_ONE = '<span class="nw">one-on-one</span>'       # browsers break lines at its hyphens
+
+
+def _section(key, scope, title, body, lede='', band=''):
+    """title and lede are markup. band: classes of a coloured section, which looks like one big message."""
+    scope = f'<p class="scope">{scope}</p>' if scope else ''
+    lede = f'<p class="lede">{lede}</p>' if lede else ''
+    return (f'<section id="{key}" class="{band or "plain"}" aria-labelledby="h-{key}"><div class="wrap">'
+            f'{scope}<h2 id="h-{key}">{title}</h2>{lede}{body}</div></section>\n')
 
 
 # ---------------------------------------------------------------------------
-# Chart embedding
+# What the sections work with
 # ---------------------------------------------------------------------------
 
-def embed_plotly_chart(fig, div_id, height=400, mobile_height=None, aria='Chart',
-                       mobile_layout=None, mobile_restyle=None, hide_legend=False):
-    """Render a figure into a themed, self-contained <figure> + WR.plot() call."""
-    f = go.Figure(fig)
-    f.update_layout(
-        template=viz.WRAPPED_TEMPLATE, title_text='', height=None, width=None, autosize=True,
-        paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', dragmode=False,
-        font=dict(family=viz.FONT, color=viz.INK_2),
-    )
-    # Section copy explains the units; drop axis titles (e.g. main.py's xaxis_title='Month')
-    f.update_xaxes(fixedrange=True, title_text='')
-    f.update_yaxes(fixedrange=True, title_text='')
-    if hide_legend:
-        f.update_layout(showlegend=False)
-    spec = f.to_plotly_json()
-    layout = spec.get('layout', {})
-    layout.pop('meta', None)
-    payload = {'data': spec.get('data', []), 'layout': layout}
-    if mobile_layout:
-        payload['m'] = mobile_layout
-    if mobile_restyle:
-        payload['mr'] = mobile_restyle
-    js = json.dumps(payload, cls=PlotlyJSONEncoder).replace('</', '<\\/')
-    did = re.sub(r'[^A-Za-z0-9_-]', '-', str(div_id))
-    hm = int(mobile_height or height)
-    return (f'<figure class="chart-wrap"><div class="chart" id="{did}" role="img" aria-label="{esc(aria)}" '
-            f'style="--h:{int(height)}px;--hm:{hm}px"></div></figure>'
-            f'<script>WR.plot("{did}",{js});</script>')
+def _rows(table):
+    """A DataFrame as a list of dicts; [] when there is none."""
+    return table.to_dict('records') if isinstance(table, pd.DataFrame) else []
 
 
-def _legend_html(items):
-    """items: [(label, color)] -> HTML legend list (identity = dot + name)."""
-    lis = ''.join(f'<li><span class="dot" style="background:{_color(c)}"></span>{esc(n)}</li>'
-                  for n, c in items if n)
-    return f'<ul class="legend" aria-label="Legend">{lis}</ul>' if lis else ''
+def _build_ctx(stats, top_contacts, top_groups, top_by_year, monthly_top, charts=None, emojis=None, insights=None,
+               photos=None, initials=None, top_photo=None):
+    from story.words import avatar      # late: the story package imports this module
 
+    faces = {'photos': photos or {}, 'initials': initials or {}}
+    is_year = stats.get('mode') == 'year'
+    first, last = to_date(stats.get('first_date')), to_date(stats.get('last_date'))
+    people = [dict(name=mask_name(r['contact_name']), total=int(r['total_messages']), sent=int(r['sent']),
+                   first=to_date(r.get('first_message'))) for r in _rows(top_contacts)]
+    people.sort(key=lambda p: -p['total'])
 
-# ---------------------------------------------------------------------------
-# Normalizing figures (accepts figures from older visualize.py versions too)
-# ---------------------------------------------------------------------------
+    groups = _rows(top_groups) or stats['group'].get('top') or []
+    groups = [{**g, 'photo': g['photo'] if isinstance(g.get('photo'), str) else None} for g in groups]    # no NaN
 
-def _norm_stacked(fig):
-    if fig is None:
-        return None
-    if _meta(fig).get('wr') == 'stacked_area':
-        return fig
-    rows = []
-    for t in fig.data:
-        if getattr(t, 'type', None) != 'scatter' or t.x is None or t.y is None:
-            continue
-        for x, y in zip(t.x, t.y):
-            rows.append((x, t.name, y))
-    if not rows:
-        return None
-    return viz.create_stacked_area(pd.DataFrame(rows, columns=['year_month', 'contact_name', 'count']))
-
-
-def _norm_heatmap(fig):
-    if fig is None:
-        return None
-    if _meta(fig).get('wr') == 'heatmap':
-        return fig
-    t = next((t for t in fig.data if getattr(t, 'type', None) == 'heatmap'), None)
-    if t is None or t.z is None:
-        return None
-    hours = []
-    for i, x in enumerate(t.x if t.x is not None else range(len(t.z[0]))):
-        m = re.match(r'^\s*(\d{1,2})', str(x))
-        hours.append(int(m.group(1)) if m else i)
-    df = pd.DataFrame([list(r) for r in t.z], index=list(t.y), columns=hours)
-    return viz.create_hour_day_heatmap(df)
-
-
-def _norm_volume(fig):
-    if fig is None:
-        return None
-    if _meta(fig).get('wr') == 'yearly_volume':
-        return fig
-    bars = [t for t in fig.data if getattr(t, 'type', None) == 'bar']
-    sent = next((t for t in bars if 'sent' in str(t.name).lower()), None)
-    recv = next((t for t in bars if 'rece' in str(t.name).lower()), None)
-    if sent is None or recv is None:
-        return None
-    df = pd.DataFrame({'year': list(sent.x), 'sent': list(sent.y), 'received': list(recv.y)})
-    return viz.create_yearly_volume_bar(df)
-
-
-def _trace_xy(fig, i):
-    t = fig.data[i]
-    return [str(x) for x in t.x], [num(y) or 0 for y in t.y]
-
-
-# ---------------------------------------------------------------------------
-# Context
-# ---------------------------------------------------------------------------
-
-class Ctx(dict):
-    __getattr__ = dict.get
-
-
-def _people(df):
-    if _df(df) is None or 'contact_name' not in df.columns:
-        return []
-    out = []
-    for r in df.to_dict('records'):
-        name = mask_name(r.get('contact_name'))
-        total, sent, recv = num(r.get('total_messages')), num(r.get('sent')), num(r.get('received'))
-        if total is None and sent is not None and recv is not None:
-            total = sent + recv
-        if name is None or total is None or total <= 0:
-            continue
-        if recv is None and sent is not None:
-            recv = total - sent
-        if sent is None and recv is not None:
-            sent = total - recv
-        out.append(dict(name=name, total=total, sent=sent, received=recv,
-                        years_active=num(r.get('years_active')),
-                        first=to_date(r.get('first_message')), last=to_date(r.get('last_message'))))
-    out.sort(key=lambda p: -p['total'])
-    return out
-
-
-def _build_ctx(kw):
-    stats = kw.get('stats')
-    stats = stats if isinstance(stats, dict) else {}
-    year_mode = bool(kw.get('year_mode'))
-    mode = stats.get('mode') if stats.get('mode') in ('all', 'year') else ('year' if year_mode else 'all')
-    is_year = mode == 'year'
-    fy = num(stats.get('focus_year')) or num(kw.get('focus_year'))
-    fy = int(fy) if fy else None
-
-    tc = _people(kw.get('top_contacts'))
-    tby = _df(kw.get('top_by_year'))
-    tby_years = []
-    if tby is not None and 'year' in tby.columns:
-        tby_years = sorted({int(y) for y in tby['year'].tolist() if num(y) is not None})
-
-    fd, ld = to_date(stats.get('first_date')), to_date(stats.get('last_date'))
-    first_year = fd.year if fd else (tby_years[0] if tby_years else None)
-    last_year = ld.year if ld else (tby_years[-1] if tby_years else None)
-    if is_year and fy:
-        first_year = first_year or fy
-        last_year = last_year or fy
-    # Fallback dates from the top contacts, only when consistent with the year range
-    if fd is None and tc:
-        firsts = [p['first'] for p in tc if p['first']]
-        cand = min(firsts) if firsts else None
-        if cand and (first_year is None or cand.year == first_year):
-            fd = cand
-            first_year = first_year or cand.year
-    if ld is None and tc:
-        lasts = [p['last'] for p in tc if p['last']]
-        cand = max(lasts) if lasts else None
-        if cand and (last_year is None or cand.year == last_year):
-            ld = cand
-            last_year = last_year or cand.year
-
-    years_covered = num(stats.get('years_covered'))
-    if years_covered is None:
-        if is_year:
-            years_covered = 1
-        elif tby_years:
-            years_covered = len(tby_years)
-        elif first_year and last_year:
-            years_covered = last_year - first_year + 1
-
-    total = num(stats.get('total_messages'))
-    total = total if total is not None else num(kw.get('total_messages'))
-    sent = num(stats.get('total_sent'))
-    sent = sent if sent is not None else num(kw.get('total_sent'))
-    recv = num(stats.get('total_received'))
-    recv = recv if recv is not None else num(kw.get('total_received'))
-    if recv is None and total is not None and sent is not None:
-        recv = total - sent
-    if sent is None and total is not None and recv is not None:
-        sent = total - recv
-    if total is None and sent is not None and recv is not None:
-        total = sent + recv
-    contacts = num(stats.get('total_contacts'))
-    contacts = contacts if contacts is not None else num(kw.get('total_contacts'))
-
-    partial_year = bool(ld and (ld.month, ld.day) != (12, 31))
-    partial_month = bool(ld and ld.day != calendar.monthrange(ld.year, ld.month)[1])
-
-    charts = kw.get('charts') if isinstance(kw.get('charts'), dict) else {}
-    stacked = _safe_val(_norm_stacked, _fig(charts, 'stacked_area'))
-    colors = dict(_meta(stacked).get('colors') or {}) if stacked is not None else {}
-
-    return Ctx(
-        kw=kw, stats=stats, mode=mode, is_year=is_year, fy=fy,
-        first_date=fd, last_date=ld, first_year=first_year, last_year=last_year,
-        years_covered=years_covered, total=total, sent=sent, received=recv, contacts=contacts,
-        partial_year=partial_year, partial_month=partial_month,
-        people=tc, top_by_year=tby, charts=charts, stacked=stacked, colors=colors,
-    )
-
-
-def _safe_val(fn, *args):
-    try:
-        return fn(*args)
-    except Exception as e:
-        print(f"[report] warning: {fn.__name__} failed ({type(e).__name__}: {e})", file=sys.stderr)
-        return None
-
-
-def _person_color(ctx, name):
-    return _color(ctx.colors.get(name)) if ctx.colors else 'var(--axis)'
-
-
-def _split_bar(sent, received, size=''):
-    s, r = num(sent), num(received)
-    if s is None or r is None or s < 0 or r < 0 or s + r <= 0:
-        return ''
-    pct = s / (s + r) * 100
-    segs = ''
-    if s > 0:
-        segs += f'<span class="you" style="flex-grow:{s:.0f}"></span>'
-    if r > 0:
-        segs += f'<span class="them" style="flex-grow:{r:.0f}"></span>'
-    return f'<div class="split {size}" role="img" aria-label="You sent {pct:.0f}%">{segs}</div>'
-
-
-def _split_caption(sent, received):
-    s, r = fmt_int(sent), fmt_int(received)
-    if s is None or r is None:
-        return ''
-    return (f'<p class="cap"><span class="key"></span>You {s}<span class="sep">·</span>'
-            f'<span class="key them"></span>Them {r}</p>')
-
-
-def _stat(label, value, sub=None, accent=None, cls=''):
-    if value is None:
-        return ''
-    style = f' style="--accent:var(--{accent})"' if accent else ''
-    sub_html = f'<div class="stat-sub">{esc(sub)}</div>' if sub else ''
-    return (f'<div class="stat {cls}"{style}><div class="stat-label">{esc(label)}</div>'
-            f'<div class="stat-value">{esc(value)}</div>{sub_html}</div>')
-
-
-def _tile_grid_style(n):
-    """Pick a column count that leaves no ragged last row at full desktop width."""
-    cols = next((c for c in (6, 5, 4, 3) if n % c == 0), None)
-    if cols is None:
-        cols = max((6, 5, 4, 3), key=lambda c: (n % c, c))
-    cols = max(1, min(cols, n))
-    width = int((1000 - (cols - 1) * 12) / cols) - 1
-    return f' style="--tile-min:{width}px"'
-
-
-def _stat_grid_style(n):
-    cols = next((c for c in (5, 4, 3) if n % c == 0), None)
-    if cols is None:
-        cols = max((5, 4, 3), key=lambda c: (n % c, c))
-    cols = max(1, min(cols, n))
-    width = int((1000 - (cols - 1) * 16) / cols) - 1
-    return f' style="--stat-min:{width}px"'
-
-
-def _period_word(ctx):
-    return 'of your one-on-one messages'
-
-
-# ---------------------------------------------------------------------------
-# Sections. Each returns (kicker, title, lede_html, body_html) or None.
-# ---------------------------------------------------------------------------
-
-def _sec_numbers(ctx):
-    st = ctx.stats
-    cards = []
-    split = ''
-    if ctx.sent is not None and ctx.received is not None and (ctx.sent + ctx.received) > 0:
-        share = ctx.sent / (ctx.sent + ctx.received)
-        split = (
-            '<div class="stat split-card">'
-            '<div class="split-head">'
-            f'<div><div class="stat-label"><span class="key"></span>You sent</div>'
-            f'<div class="stat-value">{esc(fmt_int(ctx.sent))}</div></div>'
-            f'<div class="r"><div class="stat-label"><span class="key them"></span>You received</div>'
-            f'<div class="stat-value">{esc(fmt_int(ctx.received))}</div></div>'
-            '</div>'
-            f'{_split_bar(ctx.sent, ctx.received, "lg")}'
-            f'<p class="cap">{esc(fmt_pct(share))} of all messages came from you.</p>'
-            '</div>')
-    cards.append(_stat('People', fmt_int(ctx.contacts), 'in one-on-one chats', 'pink'))
-    apd = num(st.get('avg_per_day'))
-    if apd is not None:
-        cards.append(_stat('A day, on average', f"{apd:.1f}" if apd < 10 else fmt_int(apd), 'messages', 'cyan'))
-    cards.append(_stat('Words you typed', fmt_compact(st.get('words_sent')), None, 'violet'))
-    te = _get(st, 'top_emoji') or {}
-    emoji = str(te.get('emoji')).strip() if isinstance(te, dict) and te.get('emoji') else None
-    if emoji and not _EMOJI_JUNK.match(emoji):
-        cnt = fmt_int(te.get('count'))
-        sub = (f"{cnt} times" + (' in texts you sent' if te.get('scope') == 'sent' else '')) if cnt else None
-        cards.append(_stat('Top emoji', emoji, sub, 'amber'))
-    ad, dr = num(st.get('active_days')), num(st.get('days_in_range'))
-    if ad is not None and ad > 0:
-        if dr and ad >= dr:
-            sub = 'every single day'
-        elif dr:
-            sub = f"of {fmt_int(dr)} ({fmt_pct(ad / dr)})"
-        else:
-            sub = None
-        cards.append(_stat('Days with messages', fmt_int(ad), sub, 'green'))
-    if not ctx.is_year and ctx.years_covered:
-        since = fmt_month(ctx.first_date) or (str(ctx.first_year) if ctx.first_year else None)
-        cards.append(_stat('Years', fmt_int(ctx.years_covered), f"since {since}" if since else None, 'orange'))
-    cards = [c for c in cards if c]
-    grid = ''.join(cards)
-    body = split + (f'<div class="stats"{_stat_grid_style(len(cards))}>{grid}</div>' if grid else '')
-    if not body:
-        return None
-    return ('💬 By the numbers', 'The big picture', '', body)
-
-
-def _sec_people(ctx):
-    people = ctx.people
-    if not people:
-        return None
-    total = num((ctx.stats.get('direct') or {}).get('total')) or ctx.total  # a person's share is of one-on-one messages
-    top = people[0]
-    pct = fmt_pct(top['total'] / total) if total else None
-    lede = f'<b>{esc(top["name"])}</b> was your #1: {esc(fmt_int(top["total"]))} messages'
-    lede += f', {esc(pct)} {esc(_period_word(ctx))}.' if pct else '.'
-
-    if len(people) < 3:
-        return ('🏆 Your people', 'Your people', f'<p class="lede">{lede}</p>', _rows(ctx, people, 1))
-
-    meta = []
-    if ctx.is_year:
-        mt = _df(ctx.kw.get('monthly_top_2025'))
-        if mt is not None and 'contact_name' in mt.columns:
-            n = sum(1 for c in mt['contact_name'].tolist() if mask_name(c) == top['name'])
-            if n:
-                meta.append(f'#1 in {n} of {len(mt)} months')
+    # Who was first in each period: [(period, [(name, messages), ...])], periods as in the story
+    leaders = {}
+    if is_year:
+        for r in _rows(monthly_top):
+            leaders.setdefault(int(r['month']), []).append((mask_name(r['contact_name']), int(r['count'])))
     else:
-        fm = fmt_month(top['first'])
-        if fm:
-            meta.append(f'first message {fm}')
-        ya = fmt_int(top['years_active'])
-        if ya:
-            meta.append(f'{ya} years active' if ya != '1' else '1 year active')
-    meta_html = ''.join(f'<span class="pill neutral">{esc(m)}</span>' for m in meta)
-    spot = (
-        '<article class="spot"><span class="spot-rank" aria-hidden="true">1</span>'
-        '<div class="spot-top"><span class="medal" aria-hidden="true">🥇</span>Number one'
-        f'<span class="dot" style="background:{_person_color(ctx, top["name"])}" aria-hidden="true"></span></div>'
-        f'<h3 class="spot-name">{esc(top["name"])}</h3>'
-        f'<p class="spot-total"><b>{esc(fmt_int(top["total"]))}</b> messages'
-        + (f' · {esc(pct)} {esc(_period_word(ctx))}' if pct else '') + '</p>'
-        f'{_split_bar(top["sent"], top["received"], "lg")}{_split_caption(top["sent"], top["received"])}'
-        + (f'<div class="spot-meta">{meta_html}</div>' if meta_html else '') +
-        '</article>')
-    pods = ''
-    for medal, label, p in (('🥈', 'Number two', people[1]), ('🥉', 'Number three', people[2])):
-        pods += (
-            '<article class="pod">'
-            f'<div class="pod-top"><span class="medal" aria-hidden="true">{medal}</span>{label}'
-            f'<span class="dot" style="background:{_person_color(ctx, p["name"])}" aria-hidden="true"></span></div>'
-            f'<h3 class="pod-name">{esc(p["name"])}</h3>'
-            f'<p class="pod-total">{esc(fmt_int(p["total"]))} messages</p>'
-            f'{_split_bar(p["sent"], p["received"])}{_split_caption(p["sent"], p["received"])}'
-            '</article>')
-    body = spot + f'<div class="podium">{pods}</div>' + _rows(ctx, people[3:10], 4, people[0]['total'])
-    return ('🏆 Your people', 'Your people', f'<p class="lede">{lede}</p>', body)
+        for r in _rows(top_by_year):
+            leaders.setdefault(int(r['year']), []).append((mask_name(r['contact_name']), int(r['total_messages'])))
+    leaders = [(k, sorted(v, key=lambda x: (-x[1], x[0]))[:3]) for k, v in sorted(leaders.items())]
+
+    return SimpleNamespace(
+        stats=stats, is_year=is_year, year=stats.get('focus_year'), first=first, last=last,
+        total=stats['total_messages'], sent=stats['total_sent'], received=stats['total_received'],
+        direct=stats['direct'], group=stats['group'], groups=groups,
+        people=people, top_photo=top_photo or '', leaders=leaders, charts=charts or {}, emojis=emojis, insights=insights,
+        partial_year=bool(last) and (last.month, last.day) != (12, 31),
+        partial_month=bool(last) and last.day != calendar.monthrange(last.year, last.month)[1],
+        zone=str(stats.get('timezone') or '').replace('_', ' '),
+        avatar=lambda name, photo='': avatar(faces, name, photo=photo))
 
 
-def _rows(ctx, people, start_rank, scale=None):
-    if not people:
-        return ''
-    scale = scale or max(p['total'] for p in people)
-    lis = ''
-    for i, p in enumerate(people, start=start_rank):
-        color = _person_color(ctx, p['name'])
-        w = max(2.0, min(100.0, p['total'] / scale * 100)) if scale else 0
-        fill = color if color.startswith('#') else 'var(--muted)'
-        lis += (
-            f'<li class="row"><span class="rk">{i}</span>'
-            f'<span class="dot" style="background:{color}" aria-hidden="true"></span>'
-            f'<span class="nm" title="{esc(p["name"])}">{esc(p["name"])}</span>'
-            f'<span class="mag" aria-hidden="true"><span style="width:{w:.1f}%;background:{fill}"></span></span>'
-            f'<span class="tt">{esc(fmt_int(p["total"]))}</span></li>')
-    return f'<ol class="rows" start="{start_rank}">{lis}</ol>'
+def _series(ctx, key):
+    """The series of a chart (see visualize.py), or [] when there is none."""
+    return list(getattr(ctx.charts.get(key), 'data', None) or [])
 
 
-def _sec_balance(ctx):
-    people = [p for p in ctx.people[:10] if p['sent'] is not None and p['received'] is not None]
-    if not people:
-        return None
-    more = sum(1 for p in people if p['sent'] > p['received'])
-    rows = ''
-    for p in people:
-        tot = p['sent'] + p['received']
-        if tot <= 0:
-            continue
-        share = p['sent'] / tot * 100
-        rows += (
-            '<div class="bal-row">'
-            f'<span class="nm" title="{esc(p["name"])}">{esc(p["name"])}</span>'
-            f'<div class="barw">{_split_bar(p["sent"], p["received"], "lg")}</div>'
-            f'<span class="pc">{share:.0f}%</span>'
-            f'{_split_caption(p["sent"], p["received"])}'
-            '</div>')
-    head = ('<div class="bal-head" aria-hidden="true"><span>Person</span><span class="mid">50 / 50</span>'
-            '<span class="r">You sent</span></div>')
-    chips = [f'<span class="chip">⚖️ You send more in <b>{more} of your top {len(people)}</b></span>']
-    if ctx.sent is not None and ctx.received is not None and ctx.sent + ctx.received > 0:
-        chips.append(f'<span class="chip"><span class="key"></span>Overall you sent '
-                     f'<b>{esc(fmt_pct(ctx.sent / (ctx.sent + ctx.received)))}</b></span>')
-    lede = ('<p class="lede">Each bar splits one conversation: <span class="key"></span>blue is what you sent, '
-            '<span class="key them"></span>gray is what they sent. The tick marks an even 50 / 50.</p>')
-    body = f'<div class="chips">{"".join(chips)}</div><div class="bal">{head}{rows}</div>'
-    return ('⚖️ Balance', 'Who carries the conversation', lede, body)
+def _period(ctx):
+    return str(ctx.year) if ctx.is_year else str(ctx.first.year) if ctx.first.year == ctx.last.year \
+        else f'{ctx.first.year}–{ctx.last.year}'
 
 
-def _partial_volume(fig, ctx):
-    """Fade + asterisk the last bar when its period is still in progress."""
-    ld = ctx.last_date
-    if ld is None or not fig.data:
-        return fig, '', None
-    x = [str(v) for v in fig.data[0].x]
-    if not x:
-        return fig, '', None
-    last = x[-1]
-    if ctx.is_year:
-        matches = last in (ld.strftime('%b'), ld.strftime('%B'), str(ld.month))
-        partial = ctx.partial_month
-    else:
-        matches = last == str(ld.year)
-        partial = ctx.partial_year
-    if not (matches and partial):
-        return fig, '', x
-    fig = go.Figure(fig)
-    for t in fig.data:
-        t.marker.opacity = [1] * (len(x) - 1) + [0.55]
-    fig.update_xaxes(tickmode='array', tickvals=x, ticktext=x[:-1] + [last + '*'])
-    return fig, f'*{last} is through {fmt_md(ld)}', x
+# ---------------------------------------------------------------------------
+# Sections, in page order
+# ---------------------------------------------------------------------------
 
-
-def _sec_time(ctx):
-    charts = ctx.charts
-    parts = []
-    lede = ''
-    vol = _safe_val(_norm_volume, _fig(charts, 'yearly_volume'))
-    if vol is not None:
-        vol, note, xs = _partial_volume(vol, ctx)
-        # Lede: busiest period
-        try:
-            sx, sy = _trace_xy(vol, 0)
-            _, ry = _trace_xy(vol, 1)
-            tots = [a + b for a, b in zip(sy, ry)]
-            if tots:
-                i = max(range(len(tots)), key=tots.__getitem__)
-                label = 'month' if ctx.is_year else 'year'
-                name = sx[i]
-                if ctx.is_year:
-                    try:
-                        name = _dt.datetime.strptime(sx[i], '%b').strftime('%B')
-                    except ValueError:
-                        pass
-                lede = (f'<p class="lede">Your busiest {label} was <b>{esc(name)}</b>, '
-                        f'with {esc(fmt_int(tots[i]))} messages.</p>')
-        except Exception:
-            pass
-        mobile = {'legend.font.size': 11, 'xaxis.tickangle': 0}
-        if xs:
-            if ctx.is_year:
-                short = [s[:1] for s in xs]
-            else:
-                short = ["'" + s[-2:] if len(s) == 4 and s.isdigit() else s for s in xs]
-            if note:
-                short[-1] += '*'
-            mobile.update({'xaxis.tickmode': 'array', 'xaxis.tickvals': xs, 'xaxis.ticktext': short})
-        title = 'Messages per month' if ctx.is_year else 'Messages per year'
-        head = (f'<div class="panel-head"><h3>{title}</h3>'
-                + (f'<p class="note">{esc(note)}</p>' if note else '') + '</div>')
-        aria = f"{title}, you sent vs you received" + (f" ({note.lstrip('*')})" if note else '')
-        parts.append('<div class="panel">' + head
-                     + embed_plotly_chart(vol, 'chart-volume', 340, 280, aria, mobile, hide_legend=True)
-                     + _legend_html([('You sent', viz.SENT), ('You received', viz.RECEIVED)]) + '</div>')
-
-    tiles = _person_of_month(ctx) if ctx.is_year else _year_tiles(ctx)
-    if tiles:
-        parts.append(tiles)
-
-    st = ctx.stacked
-    if st is not None:
-        st = go.Figure(st)
-        ld = ctx.last_date
-        note = ''
-        try:
-            xs = [pd.Timestamp(x) for x in st.data[0].x]
-            if ld and ctx.partial_month and xs and (xs[-1].year, xs[-1].month) == (ld.year, ld.month):
-                prev = xs[-2] if len(xs) > 1 else xs[-1] - pd.Timedelta(days=30)
-                x0 = prev + (xs[-1] - prev) / 2
-                x1 = xs[-1]
-                rng = st.layout.xaxis.range
-                if rng and len(rng) == 2 and pd.Timestamp(rng[1]) > x1:
-                    x1 = pd.Timestamp(rng[1])
-                st.add_shape(type='rect', xref='x', yref='paper', x0=x0, x1=x1, y0=0, y1=1,
-                             fillcolor='rgba(255,255,255,0.06)', line_width=0, layer='below')
-                st.add_annotation(x=x1, xref='x', y=1, yref='paper', text='partial month',
-                                  showarrow=False, xanchor='right', yanchor='bottom',
-                                  font=dict(size=11, color=viz.MUTED))
-                st.update_layout(margin=dict(t=26))
-                note = f'{fmt_month(ld)} is through {fmt_md(ld)}'
-        except Exception:
-            pass
-        names = [t.name for t in st.data]
-        legend = _legend_html([(t.name, getattr(t, 'fillcolor', None)) for t in st.data])
-        mobile = {'xaxis.dtick': 'M2' if ctx.is_year else 'M24'}
-        aria = f"Monthly messages, top {min(len(names), 7)} people" + (" plus others" if len(names) > 7 else '')
-        head = ('<div class="panel-head"><h3>Your top people, month by month</h3>'
-                + (f'<p class="note">{esc(note)}</p>' if note else '') + '</div>')
-        parts.append('<div class="panel">' + head
-                     + embed_plotly_chart(st, 'chart-stacked', 420, 300, aria, mobile, hide_legend=True)
-                     + legend + '</div>')
-    if not parts:
-        return None
-    title = f'{ctx.fy}, month by month' if ctx.is_year and ctx.fy else 'Over time'
-    return ('📈 Over time', title, lede, ''.join(parts))
-
-
-def _year_tiles(ctx):
-    tby = ctx.top_by_year
-    if tby is None or not {'year', 'contact_name', 'total_messages'} <= set(tby.columns):
-        return ''
-    d = tby.copy()
-    if 'rank' not in d.columns:
-        d['rank'] = d.groupby('year')['total_messages'].rank(ascending=False, method='first')
-    tiles = ''
-    for year in sorted({int(y) for y in d['year'].tolist() if num(y) is not None}):
-        yd = d[d['year'] == year].sort_values(['rank', 'total_messages'], ascending=[True, False]).head(3)
-        recs = [(mask_name(r['contact_name']), num(r['total_messages'])) for r in yd.to_dict('records')]
-        recs = [(n, c) for n, c in recs if n and c is not None]
-        if not recs:
-            continue
-        so_far = ctx.partial_year and ctx.last_date and year == ctx.last_date.year
-        tag = '<span class="tag">so far</span>' if so_far else ''
-        n1, c1 = recs[0]
-        more = ''.join(
-            f'<li><span class="r">{i}</span><span class="n">{esc(n)}</span><span class="c">{esc(fmt_compact(c))}</span></li>'
-            for i, (n, c) in enumerate(recs[1:], start=2))
-        tiles += (
-            '<div class="tile">'
-            f'<div class="tile-k"><span>{year}</span>{tag}</div>'
-            f'<div class="tile-name"><span class="dot" style="background:{_person_color(ctx, n1)}" aria-hidden="true"></span>'
-            f'<span>{esc(n1)}</span></div>'
-            f'<div class="tile-count">{esc(fmt_int(c1))} messages</div>'
-            + (f'<ol class="tile-more">{more}</ol>' if more else '') + '</div>')
-    if not tiles:
-        return ''
-    n = tiles.count('<div class="tile">')
-    return f'<h3 class="sub-h">#1 of each year</h3><div class="tiles"{_tile_grid_style(n)}>{tiles}</div>'
-
-
-def _person_of_month(ctx):
-    mt = _df(ctx.kw.get('monthly_top_2025'))
-    if mt is not None and {'contact_name', 'count'} <= set(mt.columns):
-        d = mt.copy()
-        if 'month' in d.columns:
-            d = d.sort_values('month')
-        tiles = ''
-        ld = ctx.last_date
-        for r in d.to_dict('records'):
-            name, cnt = mask_name(r.get('contact_name')), num(r.get('count'))
-            if not name or cnt is None:
-                continue
-            m = num(r.get('month'))
-            label = r.get('month_name') or (calendar.month_abbr[int(m)] if m else '')
-            so_far = bool(ld and ctx.partial_month and m and int(m) == ld.month
-                          and (ctx.fy is None or ctx.fy == ld.year))
-            tag = '<span class="tag">so far</span>' if so_far else ''
-            tiles += (
-                '<div class="tile">'
-                f'<div class="tile-k"><span>{esc(label)}</span>{tag}</div>'
-                f'<div class="tile-name"><span class="dot" style="background:{_person_color(ctx, name)}" aria-hidden="true"></span>'
-                f'<span>{esc(name)}</span></div>'
-                f'<div class="tile-count">{esc(fmt_int(cnt))} messages</div></div>')
-        if tiles:
-            n = tiles.count('<div class="tile">')
-            return f'<h3 class="sub-h">Person of the month</h3><div class="tiles months"{_tile_grid_style(n)}>{tiles}</div>'
-    # Fallback: the legacy bar chart, restyled
-    fig = _fig(ctx.charts, 'monthly_top')
-    if fig is None:
-        return ''
-    t = fig.data[0]
-    df = pd.DataFrame({'month_name': list(t.x), 'contact_name': list(t.text or t.customdata or []),
-                       'count': list(t.y)})
-    f2 = viz.create_monthly_top_contacts(df, color_map=ctx.colors or None)
-    return ('<h3 class="sub-h">Person of the month</h3><div class="panel">'
-            + embed_plotly_chart(f2, 'chart-monthly-top', 360, 300, 'Top person each month',
-                                 {'xaxis.tickangle': 0}) + '</div>')
-
-
-def _sec_rhythm(ctx):
-    st = ctx.stats
-    hm = _safe_val(_norm_heatmap, _fig(ctx.charts, 'heatmap'))
-    hour = num(st.get('most_active_hour'))
-    weekday = st.get('most_active_weekday') if isinstance(st.get('most_active_weekday'), str) else None
-    late = num(st.get('late_night_pct'))
-    lede = ''
-    if hm is not None:
-        z = [[num(v) or 0 for v in row] for row in hm.data[0].z]
-        days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-        total = sum(sum(r) for r in z)
-        if total > 0 and len(z) == 7 and all(len(r) == 24 for r in z):
-            di, hi = max(((d, h) for d in range(7) for h in range(24)), key=lambda p: z[p[0]][p[1]])
-            lede = (f'<p class="lede">The busiest hour of your week: <b>{days[di]}s around {fmt_hour(hi)}</b>. '
-                    'Brighter squares mean more messages, sent and received.</p>')
-            if hour is None:
-                hour = max(range(24), key=lambda h: sum(z[d][h] for d in range(7)))
-            if weekday is None:
-                weekday = days[max(range(7), key=lambda d: sum(z[d]))]
-            if late is None:
-                late = sum(z[d][h] for d in range(7) for h in range(4)) / total
-    chips = []
-    if hour is not None:
-        chips.append(f'<span class="chip">🕒 Peak hour <b>{esc(fmt_hour(hour))}</b></span>')
-    if weekday:
-        wd = weekday.strip().capitalize()
-        chips.append(f'<span class="chip">📅 Busiest weekday <b>{esc(wd if wd.endswith("s") else wd + "s")}</b></span>')
-    if late is not None:
-        chips.append(f'<span class="chip">🌙 <b>{esc(fmt_pct(late))}</b> between 12 and 4 AM</span>')
-    body = f'<div class="chips">{"".join(chips)}</div>' if chips else ''
-    if hm is not None:
-        body += ('<div class="panel"><div class="panel-head"><h3>Day of week × hour</h3>'
-                 f'<p class="note">{esc(_zone(ctx))}</p></div>'
-                 + embed_plotly_chart(hm, 'chart-heatmap', 300, 240,
-                                      'Heatmap of messages by day of week and hour of day',
-                                      {'margin.r': 4}, {'showscale': False})
-                 + '</div>')
-    if not body:
-        return None
-    return ('🕒 Your rhythm', 'When the conversations happen', lede, body)
-
-
-def _sec_moments(ctx):
-    st = ctx.stats
-    cards = []
-    bd = _get(st, 'busiest_day')
-    if isinstance(bd, dict) and fmt_int(bd.get('count')):
-        who = mask_name(bd.get('top_contact'))
-        when = fmt_date(bd.get('date'))
-        tcc = fmt_int(bd.get('top_contact_count'))
-        with_who = (f'{tcc} of them with {who}' if tcc else f'mostly with {who}') if who else None
-        what = ' · '.join(x for x in (when, with_who) if x)
-        cards.append('<div class="moment" style="--accent:var(--orange)"><div class="stat-label">🔥 Busiest day</div>'
-                     f'<div class="big">{esc(fmt_int(bd.get("count")))}<small>messages</small></div>'
-                     f'<p class="what">{esc(what)}</p></div>')
-    ls = _get(st, 'longest_streak')
-    if isinstance(ls, dict) and fmt_int(ls.get('days')):
-        who = mask_name(ls.get('contact'))
-        rng = fmt_range(ls.get('start'), ls.get('end'))
-        days = num(ls.get('days'))
-        what = ' · '.join(x for x in (f'in a row with {who}' if who else 'in a row', rng) if x)
-        cards.append('<div class="moment" style="--accent:var(--pink)"><div class="stat-label">📆 Longest streak</div>'
-                     f'<div class="big">{esc(fmt_int(days))}<small>{"day" if days == 1 else "days"}</small></div>'
-                     f'<p class="what">{esc(what)}</p></div>')
-    you, them = fmt_dur(st.get('median_reply_min_you')), fmt_dur(st.get('median_reply_min_them'))
-    duel = ''
-    if you or them:
-        halves = ''
-        if you:
-            halves += f'<div class="you"><div class="stat-label">⏱️ You reply in</div><div class="big">{esc(you)}</div></div>'
-        if them:
-            halves += f'<div class="them"><div class="stat-label">⏱️ They reply in</div><div class="big">{esc(them)}</div></div>'
-        rc = _get(st, 'reply_counts') or {}
-        basis = ''
-        if isinstance(rc, dict) and fmt_int(rc.get('you')) and fmt_int(rc.get('them')):
-            basis = f" Based on {fmt_int(rc.get('you'))} of your replies and {fmt_int(rc.get('them'))} of theirs."
-        duel = (f'<div class="duel">{halves}</div>'
-                f'<p class="note">Median reply time, counting replies within 24 h.{esc(basis)}</p>')
-    if not cards and not duel:
-        return None
-    body = (f'<div class="moments">{"".join(cards)}</div>' if cards else '') + duel
-    return ('🔥 Big moments', 'Big moments', '', body)
-
-
-_EMOJI_JUNK = re.compile('^[\U0001F3FB-\U0001F3FF\u200d\ufe0e\ufe0f\u20e3\\s]+$')
-
-
-def _sec_emoji(ctx):
-    edf = _df(ctx.kw.get('emojis_df'))
-    items = []
-    if edf is not None and {'emojis', 'count'} <= set(edf.columns):
-        d = edf.copy()
-        if ctx.is_year and ctx.fy and 'year' in d.columns:
-            d = d[d['year'] == ctx.fy]
-        d = d[d['emojis'].map(lambda e: isinstance(e, str) and e.strip() != '' and not _EMOJI_JUNK.match(e))]
-        if not d.empty:
-            agg = d.groupby('emojis')['count'].sum().sort_values(ascending=False)
-            items = [(e, num(c)) for e, c in agg.items() if num(c)]
-    te = _get(ctx.stats, 'top_emoji')
-    if isinstance(te, dict) and te.get('emoji') and not _EMOJI_JUNK.match(str(te.get('emoji'))):
-        e = str(te['emoji']).strip()
-        items = [(e, num(te.get('count')))] + [(x, c) for x, c in items if x != e]
-    if not items:
-        return None
-    e0, c0 = items[0]
-    scope = ' (texts you sent)' if isinstance(te, dict) and te.get('scope') == 'sent' else ''
-    top = ('<div class="emoji-top">'
-           f'<div class="emoji-big" role="img" aria-label="Top emoji">{esc(e0)}</div>'
-           f'<div><div class="stat-label">Your most-used emoji{esc(scope)}</div>'
-           + (f'<div class="stat-value">{esc(fmt_int(c0))}</div><div class="stat-sub">times</div>' if c0 else '')
-           + '</div></div>')
-    row = ''.join(f'<div class="emoji-cell"><div class="e">{esc(e)}</div><div class="c">{esc(fmt_int(c)) or ""}</div></div>'
-                  for e, c in items[1:10])
-    body = top + (f'<div class="emoji-row">{row}</div>' if row else '')
-    title = f'Your {ctx.fy} in emoji' if ctx.is_year and ctx.fy else 'Your emoji'
-    return ('😀 Emoji', title, '', body)
-
-
-def _first_sentence(s):
-    m = re.match(r'^(.+?[a-z0-9%)])\.(\s|$)', s)
-    return (m.group(1) + '.') if m else s
-
-
-def _parse_insights(insights):
-    items = insights.get('ai_insights') if isinstance(insights, dict) else None
-    if not items:
-        return []
-    clean = []
-    for it in items:
-        if not isinstance(it, (list, tuple)) or len(it) < 2:
-            continue
-        try:
-            title, body = _clean_text(it[0]), _clean_text(it[1])
-        except (TypeError, IndexError, KeyError):
-            continue
-        if title and body:
-            clean.append((title, body))
-    cards, i = [], 0
-    while i < len(clean):
-        title, body = clean[i]
-        if body.rstrip().endswith(':') and ': ' not in title:
-            members, j, kind = [], i + 1, None
-            while j < len(clean):
-                t, b = clean[j]
-                if ': ' not in t:
-                    break
-                k, n = t.split(': ', 1)
-                kind = kind or k
-                if k != kind:
-                    break
-                members.append((n.strip(), _first_sentence(b)))
-                j += 1
-            if members:
-                cards.append(dict(kind='group', name=title, body=body.rstrip().rstrip(':').strip() + '.',
-                                  members=members))
-            i = j
-            continue
-        if ': ' in title:
-            k, n = title.split(': ', 1)
-            cards.append(dict(kind='single', kicker=k.strip(), name=n.strip(), body=body))
-        else:
-            cards.append(dict(kind='single', kicker=None, name=title, body=body))
-        i += 1
-    return cards
-
-
-def _sec_insights(ctx):
-    cards = _parse_insights(ctx.kw.get('insights'))
-    if not cards:
-        return None
-    iw = _get(ctx.stats, 'insight_window')
-    ws, we = (num(iw.get('start_year')), num(iw.get('end_year'))) if isinstance(iw, dict) else (None, None)
-    if ws and we:
-        period = f'In {int(we)}' if int(ws) == int(we) else f'{int(ws)} → {int(we)}'
-    elif ctx.is_year and ctx.fy:
-        period = f'In {ctx.fy}'
-    else:
-        fy = num(ctx.kw.get('focus_year')) or ctx.last_year
-        period = f'{int(fy) - 2} → {int(fy)}' if fy else None
-
-    def card(c):
-        if c['kind'] == 'group':
-            lis = ''.join(f'<li><b>{esc(n)}</b>{esc(s)}</li>' for n, s in c['members'])
-            return ('<article class="insight"><div class="insight-k">Pattern</div>'
-                    f'<h3 class="insight-name">{esc(c["name"])}</h3>'
-                    f'<p class="insight-body">{esc(c["body"])}</p><ul class="insight-list">{lis}</ul></article>')
-        bits = [f'<span>{esc(c["kicker"])}</span>'] if c['kicker'] else []
-        if period:
-            bits.append(f'<span class="nw">{esc(period)}</span>')
-        k = ' · '.join(bits) or 'Insight'
-        return ('<article class="insight">'
-                f'<div class="insight-k">{k}</div><h3 class="insight-name">{esc(c["name"])}</h3>'
-                f'<p class="insight-body">{esc(c["body"])}</p></article>')
-
-    shown, rest = (cards[:8], cards[8:]) if len(cards) > 10 else (cards, [])
-    body = '<div class="insights">' + ''.join(card(c) for c in shown) + '</div>'
-    if rest:
-        body += (f'<details class="more"><summary>{len(rest)} more</summary>'
-                 '<div class="insights">' + ''.join(card(c) for c in rest) + '</div></details>')
-    return ('💡 Plot twists', 'Plot twists', '', body)
-
-
-# ---- Legacy optional sections (only when main.py passes their data) ----
-
-def _list_card(title, note, items):
-    lis = ''.join(f'<li><span class="n">{esc(n)}</span><span class="v">{esc(v)}</span></li>'
-                  for n, v in items if n and v)
-    if not lis:
-        return ''
-    return (f'<div class="list-card"><h3>{esc(title)}</h3>'
-            + (f'<p class="note">{esc(note)}</p>' if note else '') + f'<ul>{lis}</ul></div>')
-
-
-def _sec_vocab(ctx):
-    old, new = ctx.kw.get('wordcloud_old'), ctx.kw.get('wordcloud_new')
-    if not old or not new:
-        return None
-
-    def cloud(words):
-        spans = ''
-        for i, w in enumerate(list(words)[:12]):
-            word = w[0] if isinstance(w, (list, tuple)) else w
-            size = max(15, 30 - i * 1.4)
-            spans += f'<span style="font-size:{size:.0f}px">{esc(word)}</span>'
-        return f'<div class="words">{spans}</div>'
-
-    y0 = ctx.first_year or ''
-    y1 = ctx.last_year or ''
-    body = ('<div class="pair">'
-            f'<div class="list-card"><h3>{esc(y0)}</h3><p class="note">Then</p>{cloud(old)}</div>'
-            f'<div class="list-card"><h3>{esc(y1)}</h3><p class="note">Now</p>{cloud(new)}</div></div>')
-    return ('🗣️ Vocabulary', f'Your words, {y0} → {y1}' if y0 and y1 else 'Your words',
-            '<p class="lede">How your words changed (filler words excluded).</p>', body)
-
-
-def _sec_grammar(ctx):
-    f, c = ctx.kw.get('formal_contacts'), ctx.kw.get('casual_contacts')
-    if not f and not c:
-        return None
-    fi = [(mask_name(n), f"score {num(s):.1f}" if num(s) is not None else None) for n, s in (f or [])[:5]]
-    ci = [(mask_name(n), f"{num(p):.0f}% lowercase" if num(p) is not None else None) for n, p in (c or [])[:5]]
-    body = ('<div class="pair">' + _list_card('📝 Most formal', 'Proper punctuation, longer sentences', fi)
-            + _list_card('🔥 Most casual', 'All lowercase, slang-heavy', ci) + '</div>')
-    return ('✍️ Grammar', 'Who gets your best English', '', body)
-
-
-def _sec_debate(ctx):
-    a, d = ctx.kw.get('agreers'), ctx.kw.get('debaters')
-    if not a and not d:
-        return None
-    ai = [(mask_name(n), f"{num(r):.1f}% agreement" if num(r) is not None else None) for n, r in (a or [])[:3]]
-    di = [(mask_name(n), f"{num(r):.1f}% debate" if num(r) is not None else None) for n, r in (d or [])[:3]]
-    body = ('<div class="pair">' + _list_card('🤝 You agree with', '"totally", "exactly", "so true"', ai)
-            + _list_card('⚡ You debate with', '"actually", "but", "not sure"', di) + '</div>')
-    return ('💬 Agreement vs debate', 'Who brings out your "actually…"', '', body)
-
-
-def _sec_churn(ctx):
-    fo, nf = ctx.kw.get('fadeouts'), ctx.kw.get('new_friends')
-    if not fo and not nf:
-        return None
-    fi = []
-    for row in (fo or [])[:4]:
-        try:
-            n, o, w = row
-        except (TypeError, ValueError):
-            continue
-        if num(o) and num(w) is not None:
-            fi.append((mask_name(n), f"{fmt_int(o)} → {fmt_int(w)}"))
-    ni = []
-    for row in (nf or [])[:4]:
-        try:
-            n, o, w = row
-        except (TypeError, ValueError):
-            continue
-        if num(o) is not None and num(w) is not None:
-            ni.append((mask_name(n), f"{fmt_int(o)} → {fmt_int(w)}"))
-    body = ('<div class="pair">' + _list_card('🌙 Fadeouts', 'Active before, quiet now', fi)
-            + _list_card('☀️ New friends', 'Barely there before, central now', ni) + '</div>')
-    return ('🔄 Social churn', 'Who faded, who arrived', '', body)
-
-
-# ---- Hero and footer ----
-
-def _group_bits(ctx):
-    n = fmt_int((ctx.stats.get('group') or {}).get('chats'))
-    return [f'<b>{esc(n)}</b> group {"chat" if n == "1" else "chats"}'] if n and n != '0' else []
+BUBBLE = ('<svg viewBox="0 0 24 20" aria-hidden="true"><path d="M5 0h14a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H8c-1 2.200-3.400 4-7 4 '
+          '1.400-1.300 2-3 2-4.600A5 5 0 0 1 0 11V5a5 5 0 0 1 5-5z"/></svg>')
 
 
 def _hero(ctx):
-    top = f'{HERO_ART}<div class="hero-top">{BUBBLE_SVG}<h1>iMessage Wrapped</h1></div>'
-    if ctx.is_year and ctx.fy:
-        pills = ''
-        ld = ctx.last_date
-        if ld and ld.year == ctx.fy and ctx.partial_year:
-            pills = f'<div class="hero-pills"><span class="pill">through {esc(fmt_md(ld))}</span></div>'
-        bits = []
-        if fmt_int(ctx.total):
-            bits.append(f'<b>{esc(fmt_int(ctx.total))}</b> messages')
-        if fmt_int(ctx.contacts):
-            bits.append(f'<b>{esc(fmt_int(ctx.contacts))}</b> people')
-        bits += _group_bits(ctx)
-        sub = f'<p class="hero-sub">{" · ".join(bits)}</p>' if bits else ''
-        return (f'<header class="hero"><div class="wrap">{top}'
-                f'<p class="hero-num">{ctx.fy}</p>{sub}{pills}</div></header>')
-    a = fmt_month(ctx.first_date) or (str(ctx.first_year) if ctx.first_year else None)
-    b = fmt_month(ctx.last_date) or (str(ctx.last_year) if ctx.last_year else None)
-    rng = f'<p class="hero-range">{esc(a)} – {esc(b)}</p>' if a and b else ''
-    big = f'<p class="hero-num">{esc(fmt_int(ctx.total))}</p>' if fmt_int(ctx.total) else ''
-    bits = []
-    if fmt_int(ctx.contacts):
-        bits.append(f'with <b>{esc(fmt_int(ctx.contacts))}</b> people')
-    bits += [f'and {b}' for b in _group_bits(ctx)]
-    if ctx.years_covered:
-        yc = int(ctx.years_covered)
-        bits.append(f'across <b>{yc}</b> {"year" if yc == 1 else "years"}')
-    sub = f'<p class="hero-sub">messages {" ".join(bits)}</p>' if big else ''
-    return f'<header class="hero"><div class="wrap">{top}{rng}{big}{sub}</div></header>'
+    d, g = ctx.direct, ctx.group
+    ends = [(fmt_md if ctx.is_year else fmt_month)(day) for day in (ctx.first, ctx.last)]
+    when = ' to '.join(dict.fromkeys(ends))
+    parts = []
+    for kind, n, text, faces in (
+            ('l', d['total'], f"{ONE_ON_ONE}, with {_s(d['people'], 'person', 'people')}",
+             [ctx.avatar(p['name']) for p in ctx.people[:5]]),
+            ('r', g['total'], f"in {_s(g['chats'], 'group chat')}",
+             [ctx.avatar(x['name'], x['photo']) for x in ctx.groups[:5]])):
+        if n:
+            parts.append(f'<div class="bub {kind}" style="--share:{n / ctx.total:.4f}"><span class="pile" aria-hidden="true">'
+                         f'{"".join(faces)}</span>{_big(fmt_int(n))}<p>{text}</p></div>')
+    return (f'<header class="band l hero"><div class="wrap"><p class="top">{BUBBLE}iMessage Wrapped</p>'
+            f'<h1>Your <span class="nw">{_period(ctx)}</span> in iMessage</h1>{_big(fmt_int(ctx.total), "p", "big total")}'
+            f'<p class="under">message{"" if ctx.total == 1 else "s"} sent and received, <span class="nw">{when}</span></p>'
+            f'<div class="duo">{"".join(parts)}</div></div></header>\n')
 
 
-def _zone(ctx):
-    return str(ctx.stats.get('timezone') or 'local time').replace('_', ' ')
+def _numbers(ctx):
+    s, r, st = ctx.sent, ctx.received, ctx.stats
+    share = s / ctx.total
+    if s == r:
+        title = 'Exactly one in for every one out.'
+    elif not s or not r:
+        title = f'Every one of them came from {"you" if s else "them"}.'
+    elif abs(share - .5) <= .03:
+        title = 'About one in for every one out.'
+    else:       # a fact about all messages; the story and the balance section speak about one-on-one chats
+        times = max(s, r) / min(s, r)
+        times = f'{times:.1f}'.replace('.0', '') if times < 10 else fmt_int(times)
+        title = f'{times} out for every one in.' if s > r else f'{times} in for every one out.'
+    talk = ''.join(
+        f'<div class="bub {kind}" style="--share:{part:.4f}"><p>{who}</p>{_big(fmt_int(n))}<p>{fmt_pct(part)}</p></div>'
+        for kind, who, n, part in (('l', 'They sent', r, 1 - share), ('r', 'You sent', s, share)) if n)
+
+    words, days, span, avg = st.get('words_sent'), st.get('active_days'), st.get('days_in_range'), num(st.get('avg_per_day'))
+    novels = (words or 0) / WORDS_PER_NOVEL
+    facts = [(fmt_int(words) if words else None, f'words you typed, about {novels:.1f} novels' if novels >= 1.05 else 'words you typed')]
+    if span and span > 1:
+        facts.insert(0, (f'{avg:.1f}' if avg < 10 else fmt_int(avg), 'messages a day, on average'))
+        facts.append((fmt_int(days), 'days with messages: every single one' if days >= span else
+                      f'days with messages, out of {span:,}'))
+    if not ctx.is_year and ctx.last.year > ctx.first.year:
+        facts.append((fmt_int(st['years_covered']), f'years with messages, since {fmt_month(ctx.first)}'))
+    return _section('numbers', ALL, title, f'<div class="talk">{talk}</div>{_facts(facts)}')
 
 
-def _footer(ctx, reply_shown):
-    tm, tc = fmt_int(ctx.total), fmt_int(ctx.contacts)
-    line = ''
-    if tm and tc:
-        line = (f'<p class="outro-line">{esc(tm)} messages. {esc(tc)} people. '
-                '<span>Built on this Mac. Nothing left it.</span></p>')
-    a, b = fmt_date(ctx.first_date), fmt_date(ctx.last_date)
-    span = f', {a} – {b}' if a and b else (f', {ctx.first_year} – {ctx.last_year}' if ctx.first_year and ctx.last_year else '')
-    first = (f'<p><b>Counted:</b> one-on-one and group messages{esc(span)}. Everything about a person uses '
-             f'one-on-one chats only. Times: {esc(_zone(ctx))}.</p>')
-    ex = _get(ctx.stats, 'excluded')
-    second = ''
-    if isinstance(ex, dict):
-        clauses = []
-        for key, label in (('group_chat_msgs', 'group-chat messages'),
-                           ('reactions', 'reactions (tapbacks)'),
-                           ('unnamed_contact_msgs', 'messages with unsaved numbers, emails or short codes'),
-                           ('one_sided_msgs', 'messages from one-way senders like notifications')):
-            v = num(ex.get(key))
-            if v is not None and v >= 0:
-                clauses.append(f'{fmt_int(v)} {label}')
-        for key, label in (('self_chat_msgs', 'messages to yourself'),
-                           ('excluded_contact_msgs', 'messages with contacts you excluded'),
-                           ('stickers_app_updates', 'stickers and app updates'),
-                           ('duplicates', 'duplicates')):
-            v = num(ex.get(key))
-            if v is not None and v > 0:
-                clauses.append(f'{fmt_int(v)} {label}')
-        if clauses:
-            second = f'<p><b>Not counted:</b> {esc(" · ".join(clauses))}.</p>'
-    third = '<p>Reply times are medians of replies within 24 h.</p>' if reply_shown else ''
-    return (f'<footer class="outro"><div class="wrap">{line}'
-            f'<aside class="method" aria-labelledby="h-method"><h2 id="h-method">🧾 How this was counted</h2>'
-            f'{first}{second}{third}</aside></div></footer>')
+def _people(ctx):
+    if not ctx.people:
+        return ''
+    top, rest = ctx.people[0], ctx.people[1:10]
+    pills = []
+    at_top = sum(who[0][0] == top['name'] for _, who in ctx.leaders)
+    if at_top and len(ctx.leaders) > 1:
+        pills.append(f'#1 in {at_top} of {len(ctx.leaders)} {"months" if ctx.is_year else "years"}')
+    if not ctx.is_year and top['first']:
+        pills.append(f"First message {fmt_month(top['first'])}")
+    card = (f'<article class="bub l star"><div>{_big(top["name"], "h3", "big name")}'
+            f'<p class="n">{_s(top["total"], "message")}</p>'
+            f'<p>That’s {fmt_pct(top["total"] / ctx.direct["total"])} of your {ONE_ON_ONE} messages.</p>'
+            f'<p class="pills">{"".join(f"<span>{p}</span>" for p in pills)}</p></div>{_face(ctx, top["name"], ctx.top_photo)}</article>')
+    rows = ''.join(
+        f'<li><span class="rank">{i}</span>{_face(ctx, p["name"])}<span class="who">{_name(p["name"])}</span>'
+        f'<span class="bar"><i style="width:{p["total"] / top["total"]:.2%}"></i></span><b>{p["total"]:,}</b></li>'
+        for i, p in enumerate(rest, 2))
+    title = f'Your top\u00a0{len(rest) + 1}.' if rest else 'It was all one person.'
+    return _section('people', ONE, title, card + (f'<ol class="ranks" start="2">{rows}</ol>' if rows else ''))
 
 
-SECTION_ACCENTS = {
-    'numbers': 'green', 'people': 'pink', 'balance': 'cyan', 'time': 'violet', 'rhythm': 'amber',
-    'moments': 'orange', 'emoji': 'pink', 'vocab': 'violet', 'grammar': 'cyan', 'debate': 'amber',
-    'churn': 'orange', 'insights': 'green',
+def _balance(ctx):
+    people = ctx.people[:10]
+    if len(people) < 2:
+        return ''
+    shares = [p['sent'] / p['total'] for p in people]
+    you, they = sum(x > .5 for x in shares), sum(x < .5 for x in shares)
+    # The scale is as wide as the most uneven chat needs, in steps of ten percent
+    reach = min(50, max(10, math.ceil(max(abs(x - .5) for x in shares) * 10 - 1e-9) * 10))
+    rows = ''
+    for p, x in zip(people, shares):
+        at = 50 + (x - .5) * 100 / reach * 50
+        lo, hi = sorted((50, at))
+        rows += (f'<li><span class="who">{_name(p["name"])}</span><span class="rope"><i class="{"you" if x > .5 else "they"}" '
+                 f'style="left:{lo:.2f}%;width:{hi - lo:.2f}%"></i><span class="pos" style="left:{at:.2f}%">{_face(ctx, p["name"])}</span></span>'
+                 f'<b>{fmt_pct(x)}</b></li>')
+    ends = (f'<p class="ends" aria-hidden="true"><span>{50 - reach}%</span><span>They send more</span><span>50 / 50</span>'
+            f'<span>You send more</span><span>{50 + reach}%</span></p>')
+    return _section('balance', ONE, f'{"You" if you >= they else "They"} send more in {max(you, they)} of your top {len(people)} chats.', f'{ends}<ol class="ropes">{rows}</ol>',
+                    'How much of each chat comes from you. A face on the right means you write more, on the left means they do.')
+
+
+def _groups(ctx):
+    g, tops = ctx.group, ctx.groups[:9]
+    if not g['total'] or not tops:
+        return ''
+
+    def about(x):
+        people = f'You + {x["members"]:,}, ' if x.get('members') else ''
+        return people + (f'{fmt_pct(x["sent"] / x["total"])} yours' if x['sent'] else 'nothing from you')
+
+    top = tops[0]
+    card = (f'<article class="first">{_face(ctx, top["name"], top["photo"])}<div>{_big(top["name"], "h3", "big name")}'
+            f'<p class="n">{_s(top["total"], "message")}</p><p>{about(top)}</p></div></article>')
+    rows = ''.join(
+        f'<li><span class="rank">{i}</span>{_face(ctx, x["name"], x["photo"])}<span class="who">{_name(x["name"])}<small>{about(x)}</small></span>'
+        f'<b>{x["total"]:,}</b></li>' for i, x in enumerate(tops[1:], 2))
+    talker = g.get('top_talker')
+    said = ''
+    if talker:
+        who = mask_name(talker['name'])
+        said = (f'<aside class="bub r talker">{_face(ctx, who)}<p><b>{_name(who)}</b> wrote the most across your groups: '
+                f'{_s(talker["count"], "message")} in {_s(talker["chats"], "group chat")}.</p></aside>')
+    lede = f'{_s(g["total"], "message")} in {_s(g["chats"], "group chat")}. '
+    lede += f'You wrote {fmt_pct(g["sent"] / g["total"])} of them.' if g['sent'] else 'You just read along.'
+    title = f'{fmt_pct(g["total"] / ctx.total)} happened in group chats.' if ctx.direct['total'] else 'It all happened in group chats.'
+    return _section('groups', GROUP, title, card + (f'<ol class="list" start="2">{rows}</ol>' if rows else '') + said, lede, 'band l coral')
+
+
+def _volume(ctx):
+    """Messages per month or per year, as columns."""
+    series = _series(ctx, 'yearly_volume')
+    if len(series) != 2:
+        return ''
+    sent, received = ({str(x): int(y) for x, y in zip(t.x, t.y)} for t in series)
+    if ctx.is_year:
+        months = [calendar.month_abbr[m] for m in range(ctx.first.month, ctx.last.month + 1)]
+        columns = [(m, m, calendar.month_name[i]) for i, m in enumerate(months, ctx.first.month)]
+    else:       # quiet years in between get their empty column
+        columns = [(str(y), f'’{y % 100:02d}', str(y)) for y in range(ctx.first.year, ctx.last.year + 1)]
+    if len(columns) < 2:
+        return ''
+    count = {key: sent.get(key, 0) + received.get(key, 0) for key, _, _ in columns}
+    best = max(count, key=count.get)
+    partial = ctx.partial_month if ctx.is_year else ctx.partial_year
+    bars = ''
+    for key, short, name in columns:
+        n = count[key]
+        mark = '*' if partial and key == columns[-1][0] else ''
+        label = '' if not n else fmt_compact(n) if n < 10000 else f'{n / 1000:.0f}k' if n < 1e6 else fmt_compact(n)
+        bars += (f'<li{" class=best" if key == best else ""} title="{name}: {_s(n, "message")}, {sent.get(key, 0):,} from you" '
+                 f'style="--h:{n / count[best]:.4f};--you:{sent.get(key, 0) / n if n else 0:.4f}"><div><b>{label}</b><i></i></div>'
+                 f'<span>{short[0]}<span>{short[1:]}</span>{mark}</span></li>')
+    best_name = next(name for key, _, name in columns if key == best)
+    lede = f'{_s(count[best], "message")}, sent and received.'
+    note = f' * {columns[-1][2]} is only counted through {fmt_md(ctx.last)}.' if partial else ''
+    return _section('volume', ALL, f'{best_name} was your busiest {"month" if ctx.is_year else "year"}.',
+                    f'<ol class="cols{" many" if len(columns) > 8 else ""}{" dense" if len(columns) > 12 else ""}">{bars}</ol><p class="key"><span class="you">You sent</span>'
+                    f'<span class="they">They sent</span><small>{note}</small></p>', lede)
+
+
+def _leaders(ctx):
+    """The top person of each month, or the top three of each year."""
+    if len(ctx.leaders) < 2:
+        return ''
+    n = len({who[0][0] for _, who in ctx.leaders})
+    unit = 'month' if ctx.is_year else 'year'
+    title = f'{n} people took a turn at #1.' if n > 1 else f'{_name(ctx.leaders[0][1][0][0])} was #1 every {unit}.'
+    partial = ctx.partial_month if ctx.is_year else ctx.partial_year
+    tiles = ''
+    for i, (key, who) in enumerate(ctx.leaders):
+        label = calendar.month_name[key] if ctx.is_year else str(key)
+        if partial and i == len(ctx.leaders) - 1:
+            label += ', so\u00a0far'
+        more = '' if ctx.is_year else ''.join(f'<li>{j}. {_name(name)}, {c:,}</li>' for j, (name, c) in enumerate(who[1:], 2))
+        more = f'<ol class="more">{more}</ol>' if more else ''
+        name, count = who[0]
+        tiles += (f'<li>{_face(ctx, name)}<span class="who"><small>{label}</small>{_name(name)}</span>'
+                  f'<span class="count">{count:,}<span> message{"" if count == 1 else "s"}</span></span>{more}</li>')
+    return _section('leaders', ONE, title, f'<ol class="tiles{"" if ctx.is_year else " years"}">{tiles}</ol>')
+
+
+def _timeline(ctx):
+    """One small chart per person, each as tall as that person's biggest month."""
+    known = {p['name'] for p in ctx.people}
+    lines = [(mask_name(t.name), [to_date(x) for x in t.x], [int(y) for y in t.y]) for t in _series(ctx, 'stacked_area')]
+    lines = [line for line in lines if line[0] in known and len(line[1]) > 2]
+    if not lines:
+        return ''
+    months = lines[0][1]
+    n = len(months)
+    gap = .12 if n <= 24 else 0
+    rows = ''
+    for who, _, ys in lines:
+        peak = ys.index(max(ys))
+        bars = [f'M{i + gap:.2f} 100V{100 - max(1.5, y / ys[peak] * 100):.1f}H{i + 1 - gap:.2f}V100Z' if y else '' for i, y in enumerate(ys)]
+        when = f'{months[peak]:%b}' if ctx.is_year else fmt_month(months[peak])
+        rows += (f'<li>{_face(ctx, who)}<span class="who">{_name(who)}</span><svg viewBox="0 0 {n} 100" preserveAspectRatio="none" aria-hidden="true">'
+                 f'<path d="{"".join(bars[:peak] + bars[peak + 1:])}"/><path class="peak" d="{bars[peak]}"/></svg>'
+                 f'<span class="top"><b>{ys[peak]:,}</b> in {when}</span></li>')
+    ticks = [(i, f'{m:%b}'[0] if ctx.is_year else f'’{m:%y}') for i, m in enumerate(months) if ctx.is_year or m.month == 1]
+    axis = ''.join(f'<span style="left:{(i + (.5 if ctx.is_year else 0)) / n:.2%}">{t}</span>' for i, t in ticks)
+    return _section('timeline', ONE, f'Your top\u00a0{len(lines)} over time.', f'<ol class="lines">{rows}</ol><p class="axis{" dense" if not ctx.is_year and len(ticks) > 9 else ""}" aria-hidden="true">{axis}</p>',
+                    'Each row is scaled to that person’s biggest month, so compare the shapes, not the heights.')
+
+
+def _rhythm(ctx):
+    st, grid = ctx.stats, _series(ctx, 'heatmap')
+    if not grid:
+        return ''
+    z = [[int(v) for v in row] for row in grid[0].z]
+    peak, day, hour = max((z[d][h], d, h) for d in range(7) for h in range(24))
+    if ctx.total < 20:      # too few to speak of a habit
+        return ''
+    cells = ''
+    for d, row in enumerate(z):
+        cells += f'<b>{calendar.day_abbr[d]}</b>' + ''.join(
+            f'<i{" class=peak" if (d, h) == (day, hour) else ""} style="--v:{v / peak:.2f}" title="{calendar.day_name[d]}, {fmt_hour(h)}: {_s(v, "message")}"></i>'
+            for h, v in enumerate(row))
+    hours = ''.join(f'<span style="grid-column:{h + 2}/span 6">{fmt_hour(h)}</span>' for h in (0, 6, 12, 18))
+    facts = [(fmt_hour(st.get('most_active_hour')), 'is your busiest hour of the day'), (st.get('most_active_weekday'), 'is your busiest day of the week'),
+             (fmt_pct(st.get('late_night_pct') or None), 'of messages are from midnight to 4\u00a0AM')]
+    at = fmt_hour(hour).replace(' ', '\u00a0')
+    label = f'Messages by weekday and hour. The most, {peak:,}, are on {calendar.day_name[day]}s from {fmt_hour(hour)}.'
+    zone = f' Hours are in <span class="nw">{esc(ctx.zone)}</span> time.' if ctx.zone else ''
+    return _section('rhythm', ALL, f'{calendar.day_name[day]}s at {at} are your rush hour.',
+                    f'<div class="grid" role="img" aria-label="{label}">{cells}<b></b>{hours}</div>{_facts(facts)}',
+                    f'Brighter means more messages, sent and received.{zone}', 'band r violet')
+
+
+def _moments(ctx):
+    st, cards = ctx.stats, ''
+    b = st.get('busiest_day')
+    if b:
+        d = to_date(b['date'])
+        group = b.get('top_kind') == 'group'
+        who = b.get('top_contact') if group else mask_name(b.get('top_contact'))
+        photos = [x['photo'] for x in ctx.groups if x['name'] == who]     # two groups may share a name
+        photo = '' if not group else photos[0] if len(photos) == 1 else None
+        part = f'{b["top_contact_count"]:,} of them ' if b['top_contact_count'] < b['count'] else ''
+        cards += (f'<article class="bub l day"><p class="scope">{ALL}</p><h3>Your biggest day</h3><p class="leaf"><span>{d:%B} {d.year}</span>'
+                  f'<b>{d.day}</b><span>{d:%A}</span></p><p class="n">{_s(b["count"], "message")}</p>'
+                  f'<p class="with">{_face(ctx, who, photo)}<span>{part}{"in" if group else "with"} {_name(who)}</span></p></article>')
+    k = st.get('longest_streak')
+    if k and k['days'] > 1:
+        who = mask_name(k['contact'])
+        cards += (f'<article class="bub l streak"><p class="scope">{ONE}</p><h3>Your longest streak</h3>{_big(k["days"])}<p class="n">days in a row</p>'
+                  f'<p>{fmt_range(k["start"], k["end"])}. You both texted, every single day.</p>'
+                  f'<p class="with">{_face(ctx, who)}<span>with {_name(who)}</span></p></article>')
+    you, them = fmt_dur(st.get('median_reply_min_you')), fmt_dur(st.get('median_reply_min_them'))
+    if you and them:
+        n = st.get('reply_counts') or {}
+        cards += (f'<article class="bub l reply"><p class="scope">{ONE}</p><h3>Typical reply time</h3>'
+                  f'<p class="bub l">They take<b>{them}</b></p><p class="bub r">You take<b>{you}</b></p>'
+                  f'<p>The median of {_s(n.get("you", 0), "reply", "replies")} from you and {n.get("them", 0):,} from them, within 24 hours.</p></article>')
+    return _section('moments', '', 'For the record.', f'<div class="cards">{cards}</div>') if cards else ''
+
+
+def _emoji(ctx):
+    top = ctx.stats.get('top_emoji')
+    if not top:
+        return ''
+    texts = top.get('texts')
+    table = ctx.emojis
+    unit = 'texts' if texts and isinstance(table, pd.DataFrame) and 'texts' in table.columns else 'count'
+    rest = []
+    if isinstance(table, pd.DataFrame) and len(table):
+        sums = table.groupby('emojis')[unit].sum().sort_values(ascending=False, kind='stable')
+        rest = [(e, int(n)) for e, n in sums.items() if e != top['emoji'] and not _HALF_EMOJI.match(e)]
+        rest = rest[:8 if len(rest) >= 8 else 4]        # whole rows of four
+    said = f'You sent it in {_s(texts, "text")}.' if texts else f'You sent it {_s(top["count"], "time")}.'
+    row = ''.join(f'<li><span>{esc(e)}</span><b>{n:,}</b></li>' for e, n in rest)
+    after = f'<div class="next"><h3>Next in line, by {"texts they are in" if unit == "texts" else "times sent"}</h3><ol class="emojis">{row}</ol></div>' if row else ''
+    return _section('emoji', 'All messages you sent', 'Your <span class="nw">go-to</span> emoji.', f'<p class="giant" role="img" aria-label="{esc(top["emoji"])}">{esc(top["emoji"])}</p>{after}',
+                    said, 'band l pink')
+
+
+_HALF_EMOJI = re.compile('^[\U0001F3FB-\U0001F3FF\u200d\ufe0e\ufe0f\u20e3\\s]*$')      # a skin tone or joiner on its own
+
+
+def _parse_insights(items):
+    """[(title, text)] -> cards. A text that ends in ':' introduces the 'Kind: name' entries after it."""
+    cards, group = [], None
+    for title, text in items:
+        kind, _, name = title.rpartition(': ')
+        if text.rstrip().endswith(':'):
+            group = dict(kind=None, name=title, text=text.rstrip().rstrip(':') + '.', members=[], of=None)
+            cards.append(group)
+        elif group and kind and group['of'] in (None, kind):
+            group['of'] = kind
+            group['members'].append((name, text))
+        else:
+            group = None
+            cards.append(dict(kind=kind, name=name, text=text, members=[]))
+    return cards
+
+
+def _insights(ctx):
+    cards = _parse_insights((ctx.insights or {}).get('ai_insights') or [])
+    if not cards:
+        return ''
+
+    def card(c):
+        face = _face(ctx, c['name']) if c['kind'] else ''
+        kind = f'<small>{esc(c["kind"])}</small>' if c['kind'] else ''
+        members = ''.join(f'<li>{_face(ctx, n)}<span class="who">{_name(n)}<small>{esc(t)}</small></span></li>' for n, t in c['members'])
+        members = f'<ul>{members}</ul>' if members else ''
+        return (f'<article class="bub l"><header>{face}<div>{kind}<h3>{_name(c["name"])}</h3></div></header>'
+                f'<p>{esc(c["text"])}</p>{members}</article>')
+
+    shown, rest = (cards, []) if len(cards) <= 7 else (cards[:6], cards[6:])
+    body = f'<div class="notes">{"".join(card(c) for c in shown)}</div>'
+    if rest:
+        body += f'<details><summary>{len(rest)} more</summary><div class="notes">{"".join(card(c) for c in rest)}</div></details>'
+    years = ctx.stats.get('insight_window') or {}
+    a, b = years.get('start_year'), years.get('end_year')
+    lede = '' if ctx.is_year or not a else f'From {a} to {b}, unless a note says otherwise.' if a != b else f'From {a}.'
+    return _section('insights', 'One-on-one and overall', 'What stands out.', body, lede)
+
+
+# Why a row of the Messages database is not counted (keys of analysis.summary.EXCLUDED_KEYS)
+LEFT_OUT = {
+    'reactions': 'Tapbacks and other reactions',
+    'system_events': 'Notices, like “Ana named the conversation”',
+    'stickers_app_updates': 'Stickers put on a message, app updates',
+    'duplicates': 'Second copies of the same message',
+    'empty_msgs': 'Empty entries',
+    'unnamed_contact_msgs': 'Businesses, codes and unsaved numbers without a real back-and-forth',
+    'one_sided_msgs': 'Chats where nearly everything goes one way',
+    'unknown_group_msgs': 'Groups with nobody you know, where you never wrote',
+    'self_chat_msgs': 'Notes to yourself',
+    'excluded_contact_msgs': 'People and groups you chose to leave out',
+    'no_chat_msgs': 'Entries that belong to no chat, like some deleted ones',
+    'unsent_msgs': 'Taken back with “Undo Send”',
+    'not_sent_msgs': 'Never sent, because something went wrong',
+    'scheduled_msgs': 'Scheduled, not sent yet',
+    'future_msgs': 'Dated in the future',
+    'no_date_msgs': 'Without a date',
+    'before_min_year_msgs': 'Older than the first year you set',
 }
 
 
-def _render_section(key, fn, ctx):
-    try:
-        return _slide(key, fn(ctx))
-    except Exception as e:
-        print(f"[report] warning: section '{key}' skipped ({type(e).__name__}: {e})", file=sys.stderr)
-        return ''
+def _outro(ctx):
+    d, g = ctx.direct, ctx.group
+    sums = [f'{_s(ctx.total, "message")}.'] + ([f'{_s(d["people"], "person", "people")}.'] if d['people'] else []) \
+        + ([f'{_s(g["chats"], "group chat")}.'] if g['chats'] else [])
+    by = ctx.stats.get('excluded_by_kind') or {}
+    one, many = by.get('direct') or {}, by.get('group') or {}
+    left = sorted(((one.get(k, 0), many.get(k, 0), text) for k, text in LEFT_OUT.items() if one.get(k) or many.get(k)),
+                  key=lambda x: -x[0] - x[1])
+    table = ''
+    if left:
+        rows = ''.join(f'<tr><th scope="row">{text}</th><td>{a:,}</td><td>{b:,}</td></tr>' for a, b, text in left)
+        table = (f'<table><caption>Left out</caption><thead><tr><td></td><th scope="col">One-on-one</th><th scope="col">Groups</th></tr></thead>'
+                 f'<tbody>{rows}</tbody></table>')
+    zone = f' Times are in <span class="nw">{esc(ctx.zone)}</span> time.' if ctx.zone else ''
+    rules = (
+        f'<p><b>Counted:</b> {_s(ctx.total, "message")} from {" to ".join(dict.fromkeys((fmt_date(ctx.first), fmt_date(ctx.last))))}: '
+        f'{d["total"]:,} {ONE_ON_ONE} and {g["total"]:,} in group chats.{zone}</p>'
+        '<p><b>A message</b> is one text, photo, video, voice message or other attachment, sent or received.</p>'
+        '<p><b>One-on-one</b> is a chat with one other person: somebody in your contacts, or an unsaved number with at least '
+        f'{UNSAVED_MIN_EACH_WAY} messages each way. In both, {fmt_pct(MIN_TWO_WAY_RATIO).replace(".0", "")} or more has to go each way. A person’s numbers and shares are {ONE_ON_ONE} only.</p>'
+        '<p><b>A group chat</b> counts when you ever wrote in it, or when somebody in it is in your contacts.</p>'
+        f'<p><b>Reply times</b> are medians of {ONE_ON_ONE} replies within 24 hours.</p>')
+    return (f'<footer class="band r ink"><div class="wrap"><p class="end">{" ".join(f"<span>{x}</span>" for x in sums)} <em>Nothing left this Mac.</em></p>'
+            f'<div class="method"><div><h2>How this was counted</h2>{rules}</div>{table}</div></div></footer>\n')
 
 
-def _slide(key, result):
-    if not result:
-        return ''
-    kicker, title, lede, body = result
-    if not body:
-        return ''
-    accent = SECTION_ACCENTS.get(key, 'green')
-    hid = f'h-{key}'
-    return (f'<section class="slide" id="{key}" aria-labelledby="{hid}" style="--accent:var(--{accent})">'
-            f'<div class="wrap"><p class="kicker">{esc(kicker)}</p><h2 id="{hid}">{esc(title)}</h2>'
-            f'{lede}{body}</div></section>')
+SECTIONS = (_numbers, _people, _balance, _groups, _volume, _leaders, _timeline, _rhythm, _moments, _emoji, _insights)
 
 
-def generate_report(total_messages, total_sent, total_received, total_contacts,
-                    top_contacts, charts, phrases_df, emojis_df, topics_df, insights,
-                    top_2025=None, df_2025=None, top_by_year=None, monthly_top_2025=None,
-                    wordcloud_old=None, wordcloud_new=None,
-                    formal_contacts=None, casual_contacts=None,
-                    agreers=None, debaters=None,
-                    fadeouts=None, new_friends=None,
-                    year_mode=False, focus_year=None, stats=None, **extra):
-    """Generate the complete, self-contained HTML report."""
-    kw = dict(
-        total_messages=total_messages, total_sent=total_sent, total_received=total_received,
-        total_contacts=total_contacts, top_contacts=top_contacts, charts=charts or {},
-        phrases_df=phrases_df, emojis_df=emojis_df, topics_df=topics_df, insights=insights,
-        top_2025=top_2025, top_by_year=top_by_year, monthly_top_2025=monthly_top_2025,
-        wordcloud_old=wordcloud_old, wordcloud_new=wordcloud_new,
-        formal_contacts=formal_contacts, casual_contacts=casual_contacts,
-        agreers=agreers, debaters=debaters, fadeouts=fadeouts, new_friends=new_friends,
-        year_mode=year_mode, focus_year=focus_year, stats=stats,
-    )
-    ctx = _safe_val(_build_ctx, kw) or Ctx(kw=kw, stats={}, mode='year' if year_mode else 'all',
-                                            is_year=bool(year_mode), fy=focus_year, people=[], charts={},
-                                            colors={}, total=num(total_messages), contacts=num(total_contacts))
+def generate_report(stats, top_contacts=None, top_groups=None, top_by_year=None, monthly_top_2025=None, charts=None,
+                    emojis_df=None, insights=None, photos=None, initials=None, top_photo=None, **unused):
+    """The complete, self-contained HTML page.
 
-    order = [
-        ('numbers', _sec_numbers), ('people', _sec_people), ('balance', _sec_balance),
-        ('time', _sec_time), ('rhythm', _sec_rhythm), ('moments', _sec_moments),
-        ('emoji', _sec_emoji), ('vocab', _sec_vocab), ('grammar', _sec_grammar),
-        ('debate', _sec_debate), ('churn', _sec_churn), ('insights', _sec_insights),
-    ]
-    sections = ''.join(_safe(_render_section, key, fn, ctx) for key, fn in order)
-    hero = _safe(_hero, ctx)
-    st = ctx.stats or {}
-    reply_shown = bool(fmt_min(st.get('median_reply_min_you')) or fmt_min(st.get('median_reply_min_them')))
-    footer = _safe(_footer, ctx, reply_shown)
+    stats: analysis.summary.build_stats. The tables and charts are those of analysis.report_inputs.
+    photos: {name as shown: data URI} of people; initials: {name as shown: 'AC'} for who has no photo;
+    top_photo: your number one again, but large. top_groups may have a 'photo' column. story.add_photos fills
+    in all of them. Other report inputs are accepted and ignored.
+    """
+    from story.words import AVATAR_CSS      # late: the story package imports this module
 
-    if ctx.is_year and ctx.fy:
-        title = f'iMessage Wrapped {ctx.fy}'
-    elif ctx.first_year and ctx.last_year:
-        title = f'iMessage Wrapped · {ctx.first_year}–{ctx.last_year}'
-    else:
-        title = 'iMessage Wrapped'
+    ctx = _build_ctx(stats, top_contacts, top_groups, top_by_year, monthly_top_2025, charts, emojis_df, insights, photos,
+                     initials, top_photo)
 
-    has_chart = 'WR.plot(' in sections
-    head_scripts = ''
-    if has_chart:
-        head_scripts = f'<script>{_plotly_js()}</script>\n<script>{WR_JS}</script>'
+    def draw(section):
+        try:
+            return section(ctx)
+        except Exception as e:  # one bad section must never cost the page
+            print(f"[report] warning: {section.__name__[1:]} skipped ({type(e).__name__}: {e})", file=sys.stderr)
+            return ''
 
     return (
-        '<!DOCTYPE html>\n<html lang="en">\n<head>\n'
-        '<meta charset="UTF-8">\n'
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
-        f'<meta http-equiv="Content-Security-Policy" content="{CSP}">\n'
-        '<link rel="icon" href="data:,">\n'
-        '<meta name="color-scheme" content="dark">\n'
-        f'<title>{esc(title)}</title>\n'
-        f'<style>{CSS}</style>\n'
-        f'{head_scripts}\n'
-        '</head>\n<body>\n'
-        f'{hero}\n<main>\n{sections}\n</main>\n{footer}\n'
-        '</body>\n</html>\n'
-    )
+        f'<meta http-equiv="Content-Security-Policy" content="{CSP}">\n<link rel="icon" href="data:,">\n'
+        '<meta name="color-scheme" content="light">\n<meta name="theme-color" content="#FFF3E0">\n'
+        f'<title>iMessage Wrapped {_period(ctx)}</title>\n<style>{AVATAR_CSS}{CSS}</style>\n</head>\n<body>\n'
+        f'{draw(_hero)}<main>\n{"".join(draw(x) for x in SECTIONS)}</main>\n{draw(_outro)}</body>\n</html>\n')
+
+
+def names_shown(stats, top_contacts=None, top_by_year=None, monthly_top_2025=None, insights=None, **unused):
+    """Everybody the report puts a face next to, your number one first. Load photos for these."""
+    ctx = _build_ctx(stats, top_contacts, None, top_by_year, monthly_top_2025)
+    day, streak, talker = (stats.get('busiest_day') or {}, stats.get('longest_streak') or {}, ctx.group.get('top_talker') or {})
+    names = [p['name'] for p in ctx.people[:10]] + [who[0][0] for _, who in ctx.leaders]
+    names += [mask_name(day.get('top_contact')) if day.get('top_kind') == 'person' else None,
+              mask_name(streak.get('contact')), mask_name(talker.get('name'))]
+    for card in _parse_insights((insights or {}).get('ai_insights') or []):
+        names += [card['name'] if card['kind'] else None] + [name for name, _ in card['members']]
+    return list(dict.fromkeys(name for name in names if name))
 
 
 def save_report(html, filename="wrapped.html"):
     """Save HTML report to file."""
     output_path = OUTPUT_DIR / filename
-    with open(output_path, 'w', encoding='utf-8') as f:
-        f.write(html)
+    output_path.write_text(html, encoding='utf-8')
     print(f"Report saved to: {output_path}")
     return output_path
-
-
-if __name__ == "__main__":
-    print("Report module loaded successfully")

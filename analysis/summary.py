@@ -14,6 +14,7 @@ from analysis.temporal import get_longest_streaks
 
 DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 TOP_GROUPS = 10
+TOP_GROUP_FIELDS = ['name', 'named', 'total', 'sent', 'received', 'members', 'first_date', 'last_date']
 
 # reason in the drop log -> key in stats['excluded']
 EXCLUDED_KEYS = {
@@ -26,6 +27,8 @@ EXCLUDED_KEYS = {
     'excluded_contact': 'excluded_contact_msgs',
     'unknown_group': 'unknown_group_msgs',
     'system_event': 'system_events',
+    'unsent': 'unsent_msgs',
+    'not_sent': 'not_sent_msgs',
     'empty': 'empty_msgs',
     'scheduled': 'scheduled_msgs',
     'future': 'future_msgs',
@@ -174,10 +177,12 @@ def build_stats(df, mode, focus_year=None, excluded=None, streaks=None):
 
     # Text-derived stats on your sent messages (attachment placeholders removed)
     sent_text = [t for t in text_series(df[sent_mask]) if t]
-    emoji_counts = Counter(e for t in sent_text for e in extract_emojis(t))
-    if emoji_counts:
-        e, c = min(emoji_counts.items(), key=lambda kv: (-kv[1], kv[0]))
-        stats['top_emoji'] = {'emoji': e, 'count': int(c), 'scope': 'sent'}
+    # Ranked by the texts it is in: one text with 200 of the same emoji is a joke, not a habit
+    found = [extract_emojis(t) for t in sent_text]
+    uses, texts = Counter(e for f in found for e in f), Counter(e for f in found for e in set(f))
+    if texts:
+        e = min(texts, key=lambda k: (-texts[k], -uses[k], k))
+        stats['top_emoji'] = {'emoji': e, 'count': uses[e], 'texts': texts[e], 'scope': 'sent'}
     stats['words_sent'] = int(sum(count_words(t) for t in sent_text))
 
     # Time of day (local timezone). Shares are fractions in [0, 1] (0.128 = 12.8%).
