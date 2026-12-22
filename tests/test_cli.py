@@ -131,9 +131,9 @@ def test_check_reports_trouble(tmp_path, trouble):
 
 
 @pytest.mark.background
-def test_open_option_opens_the_report(tmp_path):
+def test_open_option_opens_the_story(tmp_path):
     run = run_main(tmp_path, "--open", mac=small()).ok()
-    assert any("wrapped.html" in x for x in run.logged("OPEN")), run.log
+    assert any("story.html" in x for x in run.logged("OPEN")), run.log
 
 
 @pytest.mark.background

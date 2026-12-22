@@ -1,8 +1,8 @@
 # iMessage Wrapped
 
 A year in review of your Messages, in the style of Spotify Wrapped. It reads the message history
-on your Mac and makes one HTML page: your top people and group chats, streaks, busiest days,
-favorite hours, emoji, phrases, reply times and more.
+on your Mac and makes a click-through story: your number one, top five, streaks, busiest day,
+favorite hours, emoji, phrases, reply times and more. A longer report with charts comes with it.
 
 **Private by design.** Everything runs on your Mac. Your messages and contacts are only read,
 never changed, and never sent anywhere. The internet is used once, to download the Python
@@ -13,14 +13,18 @@ packages and a word list during the first run.
 You need a Mac with macOS 12 or newer and your messages in the Messages app. In Terminal:
 
 ```bash
-git clone <this repo's URL>
+git clone https://github.com/Gokul2003/imessage-wrapped.git
 cd imessage-wrapped
 ./wrapped
 ```
 
-The first run sets itself up (a minute or two, about 500 MB in this folder), then your report
-opens in the browser. If macOS offers to install the "Command Line Developer Tools", accept: they
+The first run sets itself up (a minute or two, about 500 MB in this folder), then your story
+opens in the browser. Tap or click right for next and left for back. If macOS offers to install the "Command Line Developer Tools", accept: they
 contain both `git` and Python.
+
+**Using an AI coding agent on your Mac (Codex, Claude Code, ...)?** Give it this repo's link and say
+"set this up and open my story". The steps for it are in [AGENTS.md](AGENTS.md). You still have to turn
+on Full Disk Access yourself.
 
 ## Full Disk Access
 
@@ -45,7 +49,8 @@ You can turn the switch off again afterwards.
 | `./wrapped --no-open` | Makes the report without opening it |
 | `./wrapped --db PATH` | Reads another copy of `chat.db`, for example from a backup |
 
-Reports are saved as `output/wrapped_2024.html` (one year) or `output/wrapped.html` (all time).
+Stories are saved as `output/story_2024.html` (one year) or `output/story.html` (all time), and the long
+reports beside them as `wrapped_2024.html` and `wrapped.html`.
 
 ## What is counted
 
@@ -69,8 +74,9 @@ most active members.
 | Top people, streaks, balance, reply times, mood, other facts about a person | yes | |
 | Top groups, most active person across your groups | | yes |
 
-So the big total is always individual plus group messages, and a person's number is what the two
-of you wrote to each other directly. Times are in your Mac's time zone.
+In the long report the big total is individual plus group messages. The story covers your individual
+chats and shows the group total next to them. A person's number is what the two of you wrote to each
+other directly. Times are in your Mac's time zone.
 
 ## Your data
 

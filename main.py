@@ -108,7 +108,11 @@ def _describe_contacts(book):
 
 
 def main(year=None):
-    """Make the report for one year, or for everything, and return its path. Raises WrappedError."""
+    """Make the story and the long report for one year, or for everything.
+
+    Returns the path of the page to open: the story, or the report if the story could not be made.
+    Raises WrappedError.
+    """
     print("=" * 60)
     print("iMessage Wrapped Generator")
     print("=" * 60)
@@ -130,13 +134,34 @@ def main(year=None):
     html = generate_report(**report_kwargs)
     output_path = save_report(html, filename="wrapped.html" if year is None else f"wrapped_{year}.html")
 
+    story_path = _make_story(report_kwargs, df_all, output_path.name, year)
+
     print("\n" + "=" * 60)
     print("Done!")
     print(f"Data saved to: {config.DATA_DIR}")
-    print("\nOpen the report with:")
+    if story_path:
+        print("\nOpen your story with:")
+        print(f"  open '{story_path}'")
+    print("\nOpen the long report with:")
     print(f"  open '{output_path}'")
     print("=" * 60)
-    return output_path
+    return story_path or output_path
+
+
+def _make_story(report_kwargs, df_all, report_name, year):
+    """Write the click-through story. A problem here must not cost anyone their report."""
+    from analysis.report_inputs import build_story_inputs
+    from story import generate_story, save_story
+    try:
+        kwargs, df, df_all = build_story_inputs(report_kwargs, df_all)
+        if df.empty:
+            print("No story this time: it needs one-on-one chats, and there are only group chats here.")
+            return None
+        html = generate_story(kwargs, df=df, df_all=df_all, report_href=report_name)
+        return save_story(html, "story.html" if year is None else f"story_{year}.html")
+    except Exception as e:
+        print(f"The story could not be made ({type(e).__name__}: {e}). The long report is fine.", file=sys.stderr)
+        return None
 
 
 # ---------------------------------------------------------------- command line

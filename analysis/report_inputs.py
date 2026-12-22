@@ -146,6 +146,22 @@ def build_report_inputs(df_all, drop_log, year=None):
     )
 
 
+def build_story_inputs(report_kwargs, df_all):
+    """(keyword arguments, rows of the period, rows of every year) for story.generate_story.
+
+    The story is about one-on-one chats; it only mentions how many messages were in groups.
+    """
+    direct_all, _ = split_direct_group(df_all)
+    year = report_kwargs['focus_year'] if report_kwargs['year_mode'] else None
+    direct = direct_all if year is None else direct_all[direct_all['year'] == year]
+    full = report_kwargs['stats']
+    stats = build_stats(direct, mode=full['mode'], focus_year=year, excluded=full['excluded'],
+                        streaks=get_longest_streaks(direct))
+    stats['excluded']['group_chat_msgs'] = full['group']['total']
+    totals = {k: stats.get(k, 0) for k in ('total_messages', 'total_sent', 'total_received', 'total_contacts')}
+    return {**report_kwargs, **totals, 'stats': stats}, direct, direct_all
+
+
 def _chart(build, data, **options):
     """A chart, or None when there is nothing to draw (the report leaves it out)."""
     return build(data, **options) if len(data) else None

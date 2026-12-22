@@ -4,7 +4,7 @@ A click-through version of the Wrapped report: up to 16 full-screen cards with p
 Tap right for next, left for back; swipe, arrow keys, space (pause) and press-and-hold also work.
 
 - `data.py` turns the report's inputs into one plain dict, `S`. Anything it cannot work out is `None`. All counts are
-  one-on-one chats with saved contacts, like the report's; group chats appear only as a number on the total card.
+  one-on-one chats; group chats appear only as a number on the total card.
 - `cards_people.py` and `cards_habits.py` turn `S` into cards. `shell.py` is the player around them.
 
 From code, right after `output_path = save_report(...)`, so the "Full report" button opens the file just written

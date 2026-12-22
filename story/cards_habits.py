@@ -167,7 +167,7 @@ def total(S):
                 f'<span>a<br>day</span></p><p class="sm">{pace}</p></div>')
     groups_n = _pos(S.get('group_msgs'))
     more = f'<p class="more r" style="--d:15">Plus {fmt_int(groups_n)} more in group chats.</p>' if groups_n else ''
-    html = (f'<div class="top{" plus" if more else ""}"><p class="kick r">One-on-one with saved contacts<br>{esc(_when(S))}</p>'
+    html = (f'<div class="top{" plus" if more else ""}"><p class="kick r">One-on-one messages<br>{esc(_when(S))}</p>'
             f'<h2 class="g{min(len(groups), 4)}"><span class="sr">{count(n, "message")}</span>'
             f'<span aria-hidden="true">{"".join(rows)}<span class="msgs">{plural(n, "message")}</span></span></h2>{more}</div>{beat}')
     return _card(html, LIME, INK, COBALT, 7500, f'{count(n, "one-on-one message")}, sent and received, {_when(S)}'

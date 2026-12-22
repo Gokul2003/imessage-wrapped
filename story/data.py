@@ -208,7 +208,7 @@ def _headline(c, S):
              received=st.get('total_received', c.kw.get('total_received')),
              people_count=st.get('total_contacts', c.kw.get('total_contacts')),
              avg_per_day=st.get('avg_per_day'), active_days=st.get('active_days'),
-             # Everything in S covers one-on-one chats with saved contacts. This many more were in group chats.
+             # Everything in S covers one-on-one chats. This many more were in group chats.
              group_msgs=(st.get('excluded') or {}).get('group_chat_msgs'))
 
 

@@ -792,7 +792,7 @@ def _stat_grid_style(n):
 
 
 def _period_word(ctx):
-    return f"of your {ctx.fy}" if ctx.is_year and ctx.fy else "of everything"
+    return 'of your one-on-one messages'
 
 
 # ---------------------------------------------------------------------------
@@ -816,7 +816,7 @@ def _sec_numbers(ctx):
             f'{_split_bar(ctx.sent, ctx.received, "lg")}'
             f'<p class="cap">{esc(fmt_pct(share))} of all messages came from you.</p>'
             '</div>')
-    cards.append(_stat('People', fmt_int(ctx.contacts), '1:1 chats with saved contacts', 'pink'))
+    cards.append(_stat('People', fmt_int(ctx.contacts), 'in one-on-one chats', 'pink'))
     apd = num(st.get('avg_per_day'))
     if apd is not None:
         cards.append(_stat('A day, on average', f"{apd:.1f}" if apd < 10 else fmt_int(apd), 'messages', 'cyan'))
@@ -851,7 +851,7 @@ def _sec_people(ctx):
     people = ctx.people
     if not people:
         return None
-    total = ctx.total
+    total = num((ctx.stats.get('direct') or {}).get('total')) or ctx.total  # a person's share is of one-on-one messages
     top = people[0]
     pct = fmt_pct(top['total'] / total) if total else None
     lede = f'<b>{esc(top["name"])}</b> was your #1: {esc(fmt_int(top["total"]))} messages'
@@ -1159,7 +1159,7 @@ def _sec_rhythm(ctx):
     body = f'<div class="chips">{"".join(chips)}</div>' if chips else ''
     if hm is not None:
         body += ('<div class="panel"><div class="panel-head"><h3>Day of week × hour</h3>'
-                 '<p class="note">Eastern time</p></div>'
+                 f'<p class="note">{esc(_zone(ctx))}</p></div>'
                  + embed_plotly_chart(hm, 'chart-heatmap', 300, 240,
                                       'Heatmap of messages by day of week and hour of day',
                                       {'margin.r': 4}, {'showscale': False})
@@ -1411,6 +1411,11 @@ def _sec_churn(ctx):
 
 # ---- Hero and footer ----
 
+def _group_bits(ctx):
+    n = fmt_int((ctx.stats.get('group') or {}).get('chats'))
+    return [f'<b>{esc(n)}</b> group {"chat" if n == "1" else "chats"}'] if n and n != '0' else []
+
+
 def _hero(ctx):
     top = f'{HERO_ART}<div class="hero-top">{BUBBLE_SVG}<h1>iMessage Wrapped</h1></div>'
     if ctx.is_year and ctx.fy:
@@ -1423,6 +1428,7 @@ def _hero(ctx):
             bits.append(f'<b>{esc(fmt_int(ctx.total))}</b> messages')
         if fmt_int(ctx.contacts):
             bits.append(f'<b>{esc(fmt_int(ctx.contacts))}</b> people')
+        bits += _group_bits(ctx)
         sub = f'<p class="hero-sub">{" · ".join(bits)}</p>' if bits else ''
         return (f'<header class="hero"><div class="wrap">{top}'
                 f'<p class="hero-num">{ctx.fy}</p>{sub}{pills}</div></header>')
@@ -1433,11 +1439,16 @@ def _hero(ctx):
     bits = []
     if fmt_int(ctx.contacts):
         bits.append(f'with <b>{esc(fmt_int(ctx.contacts))}</b> people')
+    bits += [f'and {b}' for b in _group_bits(ctx)]
     if ctx.years_covered:
         yc = int(ctx.years_covered)
         bits.append(f'across <b>{yc}</b> {"year" if yc == 1 else "years"}')
     sub = f'<p class="hero-sub">messages {" ".join(bits)}</p>' if big else ''
     return f'<header class="hero"><div class="wrap">{top}{rng}{big}{sub}</div></header>'
+
+
+def _zone(ctx):
+    return str(ctx.stats.get('timezone') or 'local time').replace('_', ' ')
 
 
 def _footer(ctx, reply_shown):
@@ -1448,7 +1459,8 @@ def _footer(ctx, reply_shown):
                 '<span>Built on this Mac. Nothing left it.</span></p>')
     a, b = fmt_date(ctx.first_date), fmt_date(ctx.last_date)
     span = f', {a} – {b}' if a and b else (f', {ctx.first_year} – {ctx.last_year}' if ctx.first_year and ctx.last_year else '')
-    first = f'<p><b>Counted:</b> 1:1 conversations with saved contacts{esc(span)}, Eastern time.</p>'
+    first = (f'<p><b>Counted:</b> one-on-one and group messages{esc(span)}. Everything about a person uses '
+             f'one-on-one chats only. Times: {esc(_zone(ctx))}.</p>')
     ex = _get(ctx.stats, 'excluded')
     second = ''
     if isinstance(ex, dict):

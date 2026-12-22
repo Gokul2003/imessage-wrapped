@@ -34,6 +34,10 @@ for period, suffix in (("2026", "_2026"), ("2025", "_2025"), ("all", "")):
     page = mac / "output" / f"wrapped{suffix}.html"
     html = page.read_text(encoding="utf-8")
     assert "</html>" in html, f"{page} is incomplete"
+    story = (mac / "output" / f"story{suffix}.html").read_text(encoding="utf-8")
+    assert "</html>" in story, f"the story for {period} is incomplete"
+    for kind in ("direct", "group"):
+        assert f"{answers[period][kind]['total']:,}" in story, f"the story for {period} does not show the {kind} total"
     stats = json.loads((mac / "output" / "data" / f"stats{suffix}.json").read_text(encoding="utf-8"))
     right = answers[period]
     pairs = [("total", stats["total_messages"], right["total"])]
