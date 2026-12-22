@@ -1,52 +1,36 @@
-# Output directory (contains personal message data)
+# Personal data: reports, message copies, names
 output/
+/*.html
+wrapped*.html
+*_personal*
+contacts.json
+contacts_overrides.json
+*.parquet
+*.pkl
+*.db
+*.db-shm
+*.db-wal
+*.abcddb
 
 # Python
 venv/
+.venv/
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
+.pytest_cache/
 
-# IDE
+# Launcher
+.wrapped-setup.*
+
+# Editors and macOS
 .idea/
 .vscode/
 *.swp
 *.swo
 *~
-
-# OS
 .DS_Store
-.DS_Store?
 ._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-
-# Jupyter
-.ipynb_checkpoints/
 
 # Environment
 .env
 .envrc
-wrapped_jasmine.html
-
-# Manual contact overrides (personal data)
-contacts_overrides.json

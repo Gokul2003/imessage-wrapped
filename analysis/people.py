@@ -1,6 +1,4 @@
 """People and relationship analysis."""
-import pandas as pd
-import numpy as np
 from config import (CONVERSATION_GAP_HOURS, CONVERSATION_REPLY_GAP_HOURS, TOP_CONTACTS_COUNT,
                     MIN_MESSAGES_FOR_TOP_CONTACT)
 
@@ -15,7 +13,7 @@ def get_top_contacts_alltime(df, n=TOP_CONTACTS_COUNT):
     ).reset_index()
 
     counts['received'] = counts['total_messages'] - counts['sent']
-    counts = counts.sort_values('total_messages', ascending=False)
+    counts = counts.sort_values(['total_messages', 'contact_name'], ascending=[False, True])
 
     return counts.head(n)
 
@@ -171,20 +169,3 @@ def get_message_volume_over_time(df, contacts=None, top_n=10):
     monthly['year_month'] = monthly['year_month'].dt.to_timestamp()
 
     return monthly
-
-if __name__ == "__main__":
-    from extract import extract_messages
-    from contacts import get_contacts_from_macos, create_contact_mappings
-
-    df = extract_messages()
-    contacts_map = get_contacts_from_macos()
-    mappings = create_contact_mappings(df, contacts_map)
-    df['contact_name'] = df['contact_id'].astype(str).map(mappings)
-
-    print("\n=== TOP CONTACTS (ALL-TIME) ===")
-    print(get_top_contacts_alltime(df))
-
-    print("\n=== LOPSIDEDNESS ===")
-    lop = calculate_lopsidedness(df)
-    print("Most lopsided (you send more):")
-    print(lop.head(5))

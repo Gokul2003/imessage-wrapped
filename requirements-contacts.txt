@@ -1,0 +1,4 @@
+# Optional: read names through the macOS Contacts app.
+# Without it, names come straight from the address book file.
+--only-binary :all:
+pyobjc-framework-Contacts>=10.0; sys_platform == "darwin"

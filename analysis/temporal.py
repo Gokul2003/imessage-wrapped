@@ -1,6 +1,5 @@
 """Temporal pattern analysis."""
 import pandas as pd
-import numpy as np
 
 def get_hour_day_heatmap(df):
     """Get message counts by hour and day of week."""
@@ -75,25 +74,3 @@ def get_active_days_per_year(df):
     active_days = daily.groupby('year').size().reset_index(name='active_days')
 
     return active_days
-
-if __name__ == "__main__":
-    from extract import extract_messages
-    from contacts import get_contacts_from_macos, create_contact_mappings
-
-    df = extract_messages()
-    contacts_map = get_contacts_from_macos()
-    mappings = create_contact_mappings(df, contacts_map)
-    df['contact_name'] = df['contact_id'].astype(str).map(mappings)
-
-    print("\n=== HOUR x DAY HEATMAP ===")
-    print(get_hour_day_heatmap(df))
-
-    print("\n=== PEAK HOURS BY YEAR ===")
-    peaks, _ = get_peak_hours_by_year(df)
-    print(peaks)
-
-    print("\n=== YEARLY VOLUME ===")
-    print(get_yearly_volume(df))
-
-    print("\n=== LONGEST STREAKS ===")
-    print(get_longest_streaks(df))

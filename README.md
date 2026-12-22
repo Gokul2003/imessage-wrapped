@@ -1,125 +1,125 @@
 # iMessage Wrapped
 
-Generate a beautiful, Spotify Wrapped-style analysis of your iMessage history. See your top contacts, messaging patterns, vocabulary evolution, and relationship insights—all processed locally on your Mac.
+A year in review of your Messages, in the style of Spotify Wrapped. It reads the message history
+on your Mac and makes one HTML page: your top people and group chats, streaks, busiest days,
+favorite hours, emoji, phrases, reply times and more.
 
-**Privacy First:** All analysis happens locally on your machine. Your messages never leave your computer.
+**Private by design.** Everything runs on your Mac. Your messages and contacts are only read,
+never changed, and never sent anywhere. The internet is used once, to download the Python
+packages and a word list during the first run.
 
-![iMessage Wrapped Preview](preview.png)
+## Quick start
 
-## Features
-
-- **Top Contacts**: See who you message most, with yearly breakdowns and podium-style rankings
-- **Relationship Dynamics**: Discover patterns like comeback friendships, fading connections, and late-night confidants
-- **Temporal Patterns**: Heatmaps showing when you text (hour × day of week)
-- **Vocabulary Evolution**: Track how your language has changed over the years
-- **Microgenres**: Categorize your contacts (Debate Partners, Hype People, 3am Philosophers, etc.)
-- **Content Analysis**: Sentiment, question ratios, and conversation styles per contact
-
-![Vocabulary Evolution](vocab-preview.png)
-
-![Social Churn](social-churn-preview.png)
-
-## Requirements
-
-- **macOS** (iMessage stores its database locally on Mac)
-- **Python 3.10+**
-- **Full Disk Access** for your terminal app (required to read the iMessage database)
-
-## Setup
-
-### 1. Grant Full Disk Access
-
-Your terminal needs permission to read `~/Library/Messages/chat.db`:
-
-1. Open **System Preferences** → **Privacy & Security** → **Full Disk Access**
-2. Click the lock to make changes
-3. Add your terminal app (Terminal, iTerm2, VS Code, etc.)
-4. Restart your terminal
-
-### 2. Install Dependencies
+You need a Mac with macOS 12 or newer and your messages in the Messages app. In Terminal:
 
 ```bash
-# Clone the repository
-git clone https://github.com/yourusername/imessage-wrapped.git
+git clone <this repo's URL>
 cd imessage-wrapped
+./wrapped
+```
 
-# Create virtual environment
+The first run sets itself up (a minute or two, about 500 MB in this folder), then your report
+opens in the browser. If macOS offers to install the "Command Line Developer Tools", accept: they
+contain both `git` and Python.
+
+## Full Disk Access
+
+macOS protects your messages, so your terminal app needs permission first. `./wrapped` tells you
+when it is missing and can open the right page. By hand:
+
+1. Open **System Settings > Privacy & Security > Full Disk Access**.
+2. Turn on the switch for the app you type in (Terminal, iTerm, Visual Studio Code, ...). If it is
+   not in the list, click **+** and add it. Terminal is in Applications > Utilities.
+3. Quit that app completely (Command-Q), open it again, and run `./wrapped` again.
+
+You can turn the switch off again afterwards.
+
+## Options
+
+| Command | Report |
+| --- | --- |
+| `./wrapped` | This year so far (in January: last year) |
+| `./wrapped --year 2024` | One calendar year |
+| `./wrapped --all-time` | Your whole history |
+| `./wrapped --check` | No report, only checks that everything is ready |
+| `./wrapped --no-open` | Makes the report without opening it |
+| `./wrapped --db PATH` | Reads another copy of `chat.db`, for example from a backup |
+
+Reports are saved as `output/wrapped_2024.html` (one year) or `output/wrapped.html` (all time).
+
+## What is counted
+
+**A message** is one text, photo, video, voice message or other attachment that you sent or
+received. These are not counted: tapbacks and reactions, stickers placed on a message, notices
+such as "Ana named the conversation", scheduled messages that have not gone out yet, and second
+copies of the same message.
+
+**Individual chats** are conversations with one other person. Someone who is not in your contacts
+is included when you really talked (at least 3 messages each way) and is shown as "Unsaved" with
+the last 4 digits. Chats where nearly everything goes one way, short codes, businesses and notes to
+yourself are left out.
+
+**Group chats** are conversations with two or more other people. A group is included when you ever
+wrote in it or when at least one member is in your contacts. A group without a name is shown by its
+most active members.
+
+| Number | Individual | Group |
+| --- | :---: | :---: |
+| Total, sent, received, per day, busiest day, hours, weekdays, words, emoji, phrases | yes | yes |
+| Top people, streaks, balance, reply times, mood, other facts about a person | yes | |
+| Top groups, most active person across your groups | | yes |
+
+So the big total is always individual plus group messages, and a person's number is what the two
+of you wrote to each other directly. Times are in your Mac's time zone.
+
+## Your data
+
+- `output/` holds the reports and, in `output/data/`, a readable copy of your messages for the
+  statistics. Git ignores it. Look through a report before you share it: it contains names.
+- To start over or remove everything, delete `output/` and `venv/`, or the whole folder.
+
+## Names and exclusions
+
+Names come from your Mac's contacts. To correct a name, or to merge two numbers of one person,
+create `contacts_overrides.json` in this folder (Git ignores it too):
+
+```json
+{ "+1 555 555 0123": "Jane Doe", "jane@example.com": "Jane Doe" }
+```
+
+To leave people or groups out, add their names to `EXCLUDED_CONTACTS` in `config.py`.
+
+## If something goes wrong
+
+Start with `./wrapped --check`. It says what is ready and what is not.
+
+- **"Operation not permitted", or it keeps asking for Full Disk Access:** the switch must be on for
+  the app you type in, and that app must be quit completely and reopened afterwards.
+- **Fewer messages than on your iPhone:** the Mac only knows what it has synced. Turn on Messages in
+  iCloud on both, open Messages on the Mac and give it time. Deleted messages, and those removed by
+  a "Keep Messages" limit, are gone.
+- **Names are missing:** open the Contacts app and check that the people are there.
+- **"Permission denied" when starting:** run `bash wrapped` instead of `./wrapped`.
+- **No suitable Python:** version 3.9 or newer is needed. `./wrapped` lists ways to get it. To use
+  a specific one: `WRAPPED_PYTHON=/path/to/python3 ./wrapped`.
+- **The setup stopped halfway:** run `./wrapped` again; it repairs itself. As a last resort, delete
+  the `venv` folder first.
+
+## For developers
+
+```bash
 python3 -m venv venv
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Download NLTK data (for text analysis)
-python -c "import nltk; nltk.download('punkt'); nltk.download('stopwords'); nltk.download('vader_lexicon')"
+venv/bin/python -m pip install -r requirements-dev.txt
+venv/bin/python -m pytest
 ```
 
-### 3. Configure (Optional)
-
-Edit `config.py` to customize:
-
-```python
-# Optional floor for extraction (None = keep everything).
-# The report's date range comes from your data; for one year run `python main.py --year 2026`.
-MIN_YEAR = None
-
-# Contacts to exclude (yourself, businesses, etc.)
-EXCLUDED_CONTACTS = {
-    "your name here",
-    # Add spam/business numbers
-}
-```
-
-### 4. Run
-
-```bash
-python main.py
-```
-
-The script will:
-1. Extract messages from your iMessage database
-2. Resolve phone numbers to contact names
-3. Run analysis on relationships, timing, and content
-4. Generate an HTML report
-
-Open the report:
-```bash
-open output/wrapped.html
-```
-
-## Output
-
-- `output/wrapped.html` - The main visual report
-- `output/data/` - JSON and parquet files for further analysis
-
-## Customization
-
-The HTML report in `output/wrapped.html` can be further customized. The current styling uses an iMessage-inspired aesthetic with iOS system colors.
-
-## Troubleshooting
-
-### "Permission denied" when reading chat.db
-Make sure you've granted Full Disk Access to your terminal app and restarted it.
-
-### Missing contact names
-The script tries to match phone numbers to your Contacts. For unresolved contacts, you can manually edit `output/data/contacts.json`.
-
-### Analysis is slow
-Content analysis (sentiment, topics) can take a few minutes for large message histories. The progress will be displayed in the terminal.
-
-## Privacy
-
-- All processing happens locally on your Mac
-- No data is sent to any server
-- The `output/` directory contains your personal data—don't commit it to git!
-
-## License
-
-MIT
+The tests use an invented Mac with invented people, never your data. To see a report from it,
+run `venv/bin/python tests/fakemac.py /tmp/fakemac` and then the command it prints.
+`python main.py` takes the same options as `./wrapped`, except that it covers all time unless you
+pass `--year`, and opens the report only with `--open`.
 
 ## Credits
 
 Based on [jaswsunny/imessage-wrapped](https://github.com/jaswsunny/imessage-wrapped), the original
-project by Jasmine Sun. The click-through story, accuracy fixes and redesign are built on top of it.
-
-Generated with Claude Code
+project. Its README states the MIT license; it does not include a license file.
+Not affiliated with Apple or Spotify.

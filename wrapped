@@ -1,0 +1,455 @@
+#!/bin/bash
+# iMessage Wrapped launcher: sets everything up on first use, then makes and opens the report.
+# Works with the bash 3.2 that ships with macOS. See ./wrapped --help.
+
+set -u
+
+# Folder of this script, also when it is started through a symlink or from another directory.
+SELF=${BASH_SOURCE[0]}
+while [ -L "$SELF" ]; do
+  link=$(readlink "$SELF")
+  case $link in
+    /*) SELF=$link ;;
+    *) SELF=$(dirname "$SELF")/$link ;;
+  esac
+done
+ROOT=$(cd "$(dirname "$SELF")" && pwd -P) || exit 1
+
+VENV=$ROOT/venv
+VPY=$VENV/bin/python
+READY=$VENV/.wrapped-ready          # what was installed; written last
+UNFINISHED=$VENV/.wrapped-unfinished # present while a setup is running
+LOCK=$ROOT/.wrapped-setup.lock
+HAVE_LOCK=0
+
+# Best first: the versions the tests run on. Anything newer is only used if none of these exist.
+TESTED_PYTHONS="3.13 3.14 3.12 3.11 3.10 3.9"
+NEWER_PYTHONS="3.15 3.16 3.17"
+# Real use of every package, so that a half-copied one is noticed too.
+IMPORTS="from numpy import array
+from pandas import DataFrame
+from pyarrow.parquet import write_table
+from sklearn.feature_extraction.text import CountVectorizer
+from plotly.graph_objects import Figure
+from nltk.sentiment.vader import SentimentIntensityAnalyzer
+from emoji import emoji_list"
+
+# Settings from other Python setups must not leak into this one.
+unset PYTHONHOME PYTHONPATH PYTHONSTARTUP
+export PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1 PIP_USER=0 PIP_DISABLE_PIP_VERSION_CHECK=1
+# numpy 2.0 (the newest for Python 3.9) reports harmless "divide by zero in matmul" on Apple Silicon.
+export PYTHONWARNINGS=${PYTHONWARNINGS:-ignore::RuntimeWarning}
+# Pythons from python.org have no certificates until a separate step is run; macOS ships a set.
+if [ -z "${SSL_CERT_FILE:-}" ] && [ -r /etc/ssl/cert.pem ]; then
+  export SSL_CERT_FILE=/etc/ssl/cert.pem
+fi
+
+say() { printf '%s\n' "$*"; }
+die() { printf '\n%s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+iMessage Wrapped: a private year in review of your Messages, made on your Mac.
+
+Usage: ./wrapped [options]
+
+  (no options)     this year so far (in January: last year)
+  --year YEAR      one calendar year, for example --year 2024
+  --all-time       your whole history
+  --check          only check that everything is ready, and say what is not
+  --no-open        do not open the report when it is done
+  --db PATH        read another copy of chat.db
+  -h, --help       show this help
+
+The first run creates a private Python environment in the "venv" folder here
+(about 500 MB). Reports are saved in the "output" folder. To start over, delete
+"venv" and run ./wrapped again.
+
+Environment: WRAPPED_PYTHON (Python to use for the setup), WRAPPED_DB,
+WRAPPED_ADDRESSBOOK, WRAPPED_OUTPUT_DIR, WRAPPED_TIMEZONE, WRAPPED_NOW.
+EOF
+}
+
+# ---------------------------------------------------------------- Python
+
+# Prints "3.12" when $1 is a Python that can create an environment; fails otherwise.
+python_version() {
+  if [ "$1" = /usr/bin/python3 ]; then
+    # Without the Command Line Tools this is only a stub that pops up an install window.
+    local tools
+    tools=$(xcode-select -p 2>/dev/null) || return 1
+    [ -x "$tools/usr/bin/python3" ] || return 1
+  fi
+  [ -x "$1" ] || return 1
+  "$1" -I -c 'import sys, ensurepip, venv, sqlite3, ssl, zlib
+print("%d.%d" % sys.version_info[:2])' 2>/dev/null
+}
+
+# Prints every place a program called $1 (for version $2) may be, best first.
+python_places() {
+  local found dir
+  found=$(command -v "$1" 2>/dev/null) && say "$found"
+  for dir in /opt/homebrew/bin /usr/local/bin \
+             "/Library/Frameworks/Python.framework/Versions/$2/bin" \
+             "$HOME"/.pyenv/versions/"$2"*/bin \
+             /opt/local/bin "$HOME/.local/bin" /usr/bin; do
+    [ -x "$dir/$1" ] && say "$dir/$1"
+  done
+}
+
+find_python() {
+  local version place got
+  if [ -n "${WRAPPED_PYTHON:-}" ]; then
+    place=$(command -v "$WRAPPED_PYTHON" 2>/dev/null) && got=$(python_version "$place") || return 1
+    case " $TESTED_PYTHONS $NEWER_PYTHONS " in *" $got "*) say "$place"; return 0 ;; esac
+    return 1
+  fi
+  for version in $TESTED_PYTHONS any $NEWER_PYTHONS; do
+    while IFS= read -r place; do
+      [ -n "$place" ] || continue
+      got=$(python_version "$place") || continue
+      if [ "$version" = any ]; then
+        case " $TESTED_PYTHONS " in *" $got "*) ;; *) continue ;; esac
+      elif [ "$got" != "$version" ]; then
+        continue
+      fi
+      say "$place"
+      return 0
+    done <<EOF
+$(if [ "$version" = any ]; then python_places python3 Current; else python_places "python$version" "$version"; fi)
+EOF
+  done
+  return 1
+}
+
+no_python() {
+  if [ -n "${WRAPPED_PYTHON:-}" ]; then
+    die "WRAPPED_PYTHON is set to '$WRAPPED_PYTHON', which is not a working Python 3.9 or newer."
+  fi
+  die "Python 3.9 or newer is needed, and this Mac does not have it yet. Pick one way to get it:
+
+  1. Apple's free Command Line Tools (no account needed). Run this and click Install:
+       xcode-select --install
+  2. The installer from https://www.python.org/downloads/
+  3. With Homebrew:  brew install python@3.13
+
+Then run ./wrapped again."
+}
+
+# ---------------------------------------------------------------- Setup
+
+release_lock() {
+  if [ "$HAVE_LOCK" = 1 ]; then
+    rm -rf "$LOCK"
+    HAVE_LOCK=0
+  fi
+}
+trap release_lock EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+# Two setups at the same time would break each other: the second one waits.
+take_lock() {
+  local owner told=0 nameless=0
+  [ -w "$ROOT" ] || die "This folder cannot be written to: $ROOT
+Move it to your home folder and run ./wrapped again."
+  until mkdir "$LOCK" 2>/dev/null; do
+    owner=$(cat "$LOCK/pid" 2>/dev/null)
+    if [ -z "$owner" ]; then
+      nameless=$((nameless + 1))
+    fi
+    case $(ps -o command= -p "${owner:-0}" 2>/dev/null) in
+      *wrapped*) ;;
+      *)
+        if [ -n "$owner" ] || [ "$nameless" -ge 5 ]; then
+          rm -rf "$LOCK" # left behind by a run that was killed
+          nameless=0
+          continue
+        fi
+        ;;
+    esac
+    if [ "$told" = 0 ]; then
+      say "Another ./wrapped is setting up. Waiting for it to finish..."
+      told=1
+    fi
+    sleep 1
+  done
+  HAVE_LOCK=1
+  echo $$ > "$LOCK/pid"
+}
+
+venv_works() {
+  [ ! -e "$UNFINISHED" ] && [ -x "$VPY" ] || return 1
+  "$VPY" -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1 || return 1
+  "$VPY" -I -m pip --version >/dev/null 2>&1 || return 1
+  # Packages for the other chip (a terminal opened with Rosetta) cannot be updated, only replaced.
+  [ ! -f "$READY" ] || [ "$(wanted_state | head -n 1)" = "$(head -n 1 "$READY")" ]
+}
+
+imports_work() { "$VPY" -I -c "$IMPORTS" >/dev/null 2>&1; }
+
+# Everything that decides whether the installed packages still fit.
+wanted_state() {
+  "$VPY" -I -c 'import platform; print(platform.python_version_tuple()[:2], platform.machine())' 2>/dev/null
+  cat "$ROOT/requirements.txt" "$ROOT/requirements-contacts.txt" 2>/dev/null
+}
+
+is_ready() {
+  [ ! -e "$UNFINISHED" ] && [ -f "$READY" ] && [ "$(wanted_state)" = "$(cat "$READY")" ]
+}
+
+setup_failed() {
+  if grep -qE 'NewConnectionError|NameResolutionError|ConnectTimeout|Network is unreachable' "$1" 2>/dev/null; then
+    die "The setup could not reach the internet. It is needed once, to download the Python packages.
+Connect, then run ./wrapped again. (Full log: $1)"
+  fi
+  say "" >&2
+  grep -v '^WARNING: Retrying' "$1" 2>/dev/null | tail -n 15 >&2
+  die "The setup did not finish (details above, full log: $1).
+Check that the disk has 1 GB free, then run ./wrapped again. It picks up cleanly."
+}
+
+# pip, with one short line per package instead of a wall of text. The full output goes to log $1.
+pip_install() {
+  local log=$1 line rest
+  shift
+  "$VPY" -I -m pip install --progress-bar off --no-input "$@" 2>&1 | while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$log"
+    case $line in
+      "Collecting "*) rest=${line#Collecting }; say "  ${rest%%[ <>=!~;(]*}" ;;
+      "Installing collected"*) say "  installing..." ;;
+    esac
+  done
+  return "${PIPESTATUS[0]}"
+}
+
+setup() {
+  local python why="First run: setting" log=$ROOT/.wrapped-setup.log
+  take_lock
+  if is_ready; then # the run we waited for did the work
+    release_lock
+    return 0
+  fi
+
+  if ! venv_works; then
+    python=$(find_python) || no_python
+    : > "$log"
+    if [ -e "$VENV" ] || [ -L "$VENV" ]; then
+      why="The Python environment here is incomplete or does not fit. Setting it"
+      rm -rf "$VENV"
+    fi
+    say "$why up with Python $(python_version "$python"). This takes a minute or two, once."
+    mkdir -p "$VENV"
+    : > "$UNFINISHED" || setup_failed "$log"
+    "$python" -I -m venv "$VENV" >> "$log" 2>&1 || setup_failed "$log"
+    # Old pips do not know current package formats. Not fatal: the bundled one may still do.
+    "$VPY" -I -m pip install -q --retries 1 --upgrade pip >> "$log" 2>&1 || true
+  else
+    : > "$log"
+    say "Updating the Python packages."
+    rm -f "$READY"
+  fi
+
+  pip_install "$log" -r "$ROOT/requirements.txt" || setup_failed "$log"
+  if [ -f "$ROOT/requirements-contacts.txt" ]; then
+    pip_install "$log" -r "$ROOT/requirements-contacts.txt" ||
+      say "  (Contacts helper not available here; names are read from the address book file instead.)"
+  fi
+  imports_work || {
+    "$VPY" -I -c "$IMPORTS" >> "$log" 2>&1
+    : > "$UNFINISHED"
+    setup_failed "$log"
+  }
+
+  # Word list for the mood statistics. Optional: the report leaves that part out without it.
+  "$VPY" -I -c 'import socket, sys, nltk
+socket.setdefaulttimeout(20)
+sys.exit(not nltk.download("vader_lexicon", download_dir=sys.argv[1], quiet=True))' \
+    "$VENV/nltk_data" >> "$log" 2>&1 ||
+    say "  (Could not download the word list for mood statistics; the report works without it.)"
+
+  wanted_state > "$READY"
+  rm -f "$UNFINISHED" "$log"
+  release_lock
+  say "Setup done."
+  say ""
+}
+
+# ---------------------------------------------------------------- Full Disk Access
+
+# The app this terminal runs in, because that is the one macOS wants permission for.
+terminal_app() {
+  local pid=$$ path name
+  while [ "${pid:-0}" -gt 1 ]; do
+    path=$(ps -o comm= -p "$pid" 2>/dev/null)
+    case $path in
+      /*.app/*)
+        name=${path%%.app/*}
+        say "${name##*/}"
+        return 0
+        ;;
+    esac
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+  done
+  # Inside tmux or screen the chain ends early; the environment still knows.
+  case ${__CFBundleIdentifier:-}/${LC_TERMINAL:-}/${TERM_PROGRAM:-} in
+    com.apple.Terminal/* | */Apple_Terminal) say "Terminal" ;;
+    com.googlecode.iterm2/* | */iTerm2/* | */iTerm.app) say "iTerm" ;;
+    com.microsoft.VSCode/*) say "Visual Studio Code" ;;
+    com.mitchellh.ghostty/* | */ghostty) say "Ghostty" ;;
+    dev.warp.*/* | */WarpTerminal) say "Warp" ;;
+    net.kovidgoyal.kitty/*) say "kitty" ;;
+    org.alacritty/*) say "Alacritty" ;;
+    com.github.wez.wezterm/* | */WezTerm) say "WezTerm" ;;
+    *) return 1 ;;
+  esac
+}
+
+# "ok", "denied" or "missing" for the Messages database.
+database_state() {
+  local problem
+  problem=$( { LC_ALL=C head -c 1 "$DB" >/dev/null; } 2>&1) && { say ok; return; }
+  case $problem in
+    *"not permitted"* | *"ermission denied"*) say denied ;;
+    *) say missing ;;
+  esac
+}
+
+explain_full_disk_access() {
+  local app answer pane="x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+  say ""
+  say "macOS is protecting your Messages, so this window may not read them yet."
+  if [ -n "${SSH_CONNECTION:-}" ]; then
+    say "You are connected over SSH. On that Mac, open System Settings > General > Sharing,
+click the (i) next to Remote Login, turn on \"Allow full disk access for remote users\",
+then connect again and run ./wrapped."
+    return
+  fi
+  app=$(terminal_app) || app="your terminal app"
+  say "Give Full Disk Access to: $app
+
+  1. Open System Settings > Privacy & Security > Full Disk Access.
+  2. Turn on the switch for $app. If it is not in the list, click + and add it
+     (Terminal is in Applications > Utilities).
+  3. Quit $app completely (Command-Q), open it again, and run ./wrapped again."
+  [ -n "${TMUX:-}" ] && say "     You are in tmux: also run \"tmux kill-server\" first."
+  say "
+Nothing leaves your Mac. You can turn the switch off again when you are done."
+  if [ -t 0 ] && [ -t 1 ]; then
+    printf '\nOpen that settings page now? [Y/n] '
+    read -r answer || answer=n
+    case $answer in
+      [nN]*) ;;
+      *) open "$pane" || say "It did not open. Please go there by hand." ;;
+    esac
+  else
+    say "
+Shortcut to that page:  open \"$pane\""
+  fi
+}
+
+# ---------------------------------------------------------------- Options
+
+ARGS=()
+OPEN=1
+CHECK_ONLY=0
+HAVE_PERIOD=0
+DB=${WRAPPED_DB:-$HOME/Library/Messages/chat.db}
+
+check_year() {
+  HAVE_PERIOD=1
+  case $1 in
+    20[0-9][0-9]) ;;
+    *) die "--year needs a year such as 2024, not '$1'." ;;
+  esac
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) usage; exit 0 ;;
+    --check) CHECK_ONLY=1 ;;
+    --open) OPEN=1 ;;
+    --no-open) OPEN=0 ;;
+    --year | --db)
+      [ $# -ge 2 ] || die "$1 needs a value, see ./wrapped --help"
+      if [ "$1" = --db ]; then DB=$2; else check_year "$2"; fi
+      ARGS+=("$1" "$2")
+      shift
+      ;;
+    --db=*) DB=${1#--db=}; ARGS+=("$1") ;;
+    --year=*) check_year "${1#--year=}"; ARGS+=("$1") ;;
+    --all-time) HAVE_PERIOD=1; ARGS+=("$1") ;;
+    *) die "Unknown option: $1
+See ./wrapped --help" ;;
+  esac
+  shift
+done
+
+[ "$(uname -s)" = Darwin ] || die "iMessage Wrapped needs a Mac: it reads the Messages history that only macOS keeps."
+
+# No period given: this year, or the year that just ended while it is still January.
+if [ "$HAVE_PERIOD" = 0 ] && [ "$CHECK_ONLY" = 0 ]; then
+  case ${WRAPPED_NOW:-} in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]*) today=$WRAPPED_NOW ;;
+    *)
+      if [ -n "${WRAPPED_TIMEZONE:-}" ]; then
+        today=$(TZ=$WRAPPED_TIMEZONE date +%Y-%m)
+      else
+        today=$(date +%Y-%m)
+      fi
+      ;;
+  esac
+  year=${today%%-*}
+  case $today in
+    ????-01*) year=$((year - 1)) ;;
+  esac
+  ARGS+=(--year "$year")
+fi
+
+# ---------------------------------------------------------------- Run
+
+# Settle this before the long first setup: granting the permission restarts the terminal.
+if [ "$CHECK_ONLY" = 0 ]; then
+  case $(database_state) in
+    denied) explain_full_disk_access; exit 1 ;;
+    missing) die "There is no Messages history at $DB
+Open the Messages app on this Mac, sign in, and let it load your conversations
+(turn on Messages in iCloud under Messages > Settings > iMessage). Then run ./wrapped again." ;;
+  esac
+fi
+
+is_ready || setup
+
+check() { "$VPY" "$ROOT/main.py" ${ARGS[@]+"${ARGS[@]}"} --check; }
+
+if [ "$CHECK_ONLY" = 1 ]; then
+  check
+  status=$?
+  [ "$(database_state)" = denied ] && explain_full_disk_access
+  exit $status
+fi
+
+RUN_ARGS=(${ARGS[@]+"${ARGS[@]}"})
+[ "$OPEN" = 1 ] && RUN_ARGS+=(--open)
+
+make_report() {
+  local report
+  say "Checking this Mac..."
+  if ! report=$(check 2>&1); then
+    printf '%s\n' "$report" >&2
+    return 1
+  fi
+  "$VPY" "$ROOT/main.py" "${RUN_ARGS[@]}"
+}
+
+make_report
+status=$?
+if [ $status -ne 0 ] && ! imports_work; then
+  say ""
+  say "A Python package is damaged. Repairing it, then trying once more."
+  : > "$UNFINISHED"
+  setup
+  make_report
+  status=$?
+fi
+exit $status
