@@ -45,3 +45,12 @@ def test_story_is_complete_and_links_to_the_report(mac, suffix):
         assert card in cards
     assert f'href="wrapped{suffix}.html"' in page
     assert not re.search(r'(?:src|href)="https?:', page)
+
+
+def test_a_photo_never_outgrows_its_frame():
+    """Without a definite row, `height:100%` means the picture's own height: tall photos were drawn too big and cut off."""
+    from story.words import AVATAR_CSS
+    frame = re.search(r"\.av\{(.*?)\}", AVATAR_CSS, re.S).group(1)
+    picture = re.search(r"\.av img\{(.*?)\}", AVATAR_CSS, re.S).group(1)
+    assert "grid-template:100%/100%" in frame and "overflow:hidden" in frame
+    assert "width:100%;height:100%;object-fit:cover" in picture
