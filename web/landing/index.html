@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Your texts kept count. Year in Yap</title>
+<meta name="description" content="A year of iMessage as a story you tap through. Made on your Mac. Nothing is uploaded.">
+<meta name="theme-color" id="theme" content="#FFF3E0">
+<link rel="canonical" href="https://yearinyap.vercel.app/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Year in Yap">
+<meta property="og:url" content="https://yearinyap.vercel.app/">
+<meta property="og:title" content="Your texts kept count.">
+<meta property="og:description" content="A year of iMessage as a story you tap through. Made on your Mac. Nothing is uploaded.">
+<meta property="og:image" content="https://yearinyap.vercel.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Four big chat bubbles say: Your texts kept count. A blue reply bubble says: Dive in.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2064%2064%22%3E%3Crect%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22%23FF5A3C%22/%3E%3Cpath%20d=%22M21%2014h22a10%2010%200%200%201%2010%2010v10a10%2010%200%200%201-10%2010H27c-3%204-8%206-14%206%203-2%204-5%204-7a10%2010%200%200%201-6-9V24a10%2010%200%200%201%2010-10z%22%20fill=%22%23FFF3E0%22/%3E%3Cg%20fill=%22%230E0E10%22%3E%3Ccircle%20cx=%2222%22%20cy=%2229%22%20r=%223.600%22/%3E%3Ccircle%20cx=%2232%22%20cy=%2229%22%20r=%223.600%22/%3E%3Ccircle%20cx=%2242%22%20cy=%2229%22%20r=%223.600%22/%3E%3C/g%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="touch-icon.png">
+<link rel="stylesheet" href="site.css">
+<script type="module" src="site.js"></script>
+<noscript><style>#open{display:none!important}</style></noscript>
+</head>
+<body>
+
+<!-- 1. Landing: a friend who sends one word per message, and your reply -->
+<main id="land" class="screen">
+  <header class="bar">
+    <span class="mark"><svg viewBox="0 0 200 170" aria-hidden="true"><path d="M50 0h100a50 50 0 0 1 50 50v45a50 50 0 0 1-50 50H72c-13 15-32 23-58 25 12-10 17-20 15-31A50 50 0 0 1 0 95V50A50 50 0 0 1 50 0z"/></svg>Year in Yap</span>
+  </header>
+  <h1 class="words" aria-label="Your texts kept count."><span class="w" aria-hidden="true"><span class="b">Your</span></span><span class="w" aria-hidden="true"><span class="b">texts</span></span><span class="w" aria-hidden="true"><span class="b">kept</span></span><span class="w" aria-hidden="true"><span class="b">count.</span></span></h1>
+  <div class="foot">
+    <p class="sub">A year of iMessage, as a story you tap through.</p>
+    <div class="reply">
+      <a class="send" id="dive" href="demo.html">Dive in</a>
+      <p class="receipt">Demo first. Everyone in it is made up.</p>
+    </div>
+  </div>
+</main>
+
+<!-- 2. Make yours -->
+<section id="make" class="screen" hidden aria-label="Make yours">
+  <header class="bar">
+    <button type="button" class="pill" id="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.500 5.500 8 12l6.500 6.500"/></svg>Back</button>
+    <div class="segs" aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i></div>
+  </header>
+
+  <div class="pane two" data-pane="drop" hidden>
+    <div class="say">
+      <h2 tabindex="-1">One line in&nbsp;Terminal.</h2>
+      <ol class="how">
+        <li><span>Press</span> <span class="keys"><kbd aria-label="Command">⌘</kbd><kbd>space</kbd></span> <span>and open <strong>Terminal</strong></span></li>
+        <li><span>Paste</span> <button type="button" class="copy" data-copy="cd ~ &amp;&amp; { [ -d imessage-wrapped ] || git clone https://github.com/Gokul2003/imessage-wrapped.git; } &amp;&amp; cd imessage-wrapped &amp;&amp; git pull -q &amp;&amp; ./wrapped"><code>this line</code><b>Copy</b></button> <span>and press Return</span></li>
+        <li><span>It will ask for <strong>Full Disk Access</strong>. Follow its steps, quit Terminal, open it and paste again</span></li>
+      </ol>
+      <p class="alt">The first run takes a few minutes. If your Mac offers to install developer tools, say yes, then paste again.</p>
+    </div>
+    <div class="target">
+      <div class="catch">
+        <div class="scene"><div class="term"><p aria-hidden="true"><i></i><i></i><i></i></p><code>cd ~ &amp;&amp; { [ -d imessage-wrapped ] || git clone https://github.com/Gokul2003/imessage-wrapped.git; } &amp;&amp; cd imessage-wrapped &amp;&amp; git pull -q &amp;&amp; ./wrapped</code></div></div>
+      </div>
+      <p class="receipt">Runs on your Mac. Nothing is uploaded.</p>
+    </div>
+  </div>
+
+  <div class="pane two" data-pane="names" hidden>
+    <div class="say">
+      <h2 tabindex="-1">Want names and&nbsp;faces?</h2>
+      <p class="lead">Messages only keeps phone numbers. The names are in another folder. Same move:</p>
+      <ol class="how">
+        <li><span>In Finder, press</span> <span class="keys"><kbd aria-label="Shift">⇧</kbd><kbd aria-label="Command">⌘</kbd><kbd>G</kbd></span></li>
+        <li><span>Paste</span> <button type="button" class="copy" data-copy="~/Library/Application Support"><code>~/Library/Application Support</code><b>Copy</b></button> <span>and press Return</span></li>
+        <li><span>Drag the <strong>AddressBook</strong> folder onto this page</span></li>
+      </ol>
+      <p class="alt"><button type="button" class="link" id="skip">Skip it, numbers are fine</button></p>
+      <p class="oops" role="alert"></p>
+    </div>
+    <div class="target">
+      <div class="catch">
+        <div class="scene who" aria-hidden="true">
+          <div class="row"><span class="face f1"></span><span class="num">Unsaved ·0142</span><span class="nam">Juno</span></div>
+          <div class="row"><span class="face f2"></span><span class="num">Unsaved ·0117</span><span class="nam">Theo</span></div>
+          <div class="row"><span class="face f3"></span><span class="num">Unsaved ·0163</span><span class="nam">Mom</span></div>
+        </div>
+      </div>
+      <p class="receipt"><span class="got"></span>Stays on this Mac.</p>
+    </div>
+  </div>
+
+  <div class="pane two" data-pane="work" hidden>
+    <div class="say">
+      <h2 tabindex="-1" id="now">Opening your history</h2>
+      <p class="count" id="count"></p>
+      <p class="lead" id="note">Keep this tab open. Everything happens on this Mac.</p>
+      <p class="alt"><button type="button" class="link" id="stop">Stop</button></p>
+    </div>
+    <ol class="thread" id="thread"></ol>
+  </div>
+
+  <div class="pane big" data-pane="ready" hidden>
+    <h2 class="words two-up" tabindex="-1" aria-label="It’s ready."><span class="w" aria-hidden="true"><span class="b">It’s</span></span><span class="w" aria-hidden="true"><span class="b">ready.</span></span></h2>
+    <div class="foot"><p class="sub" id="readynote">It exists only in this tab. Save it from the story if you want to keep it.</p>
+      <div class="reply"><button type="button" class="send" id="play">Dive in</button><p class="receipt">Still only on this Mac.</p></div></div>
+  </div>
+
+  <div class="pane big" data-pane="phone" hidden>
+    <h2 class="words three-up" tabindex="-1" aria-label="This bit needs a Mac."><span class="w" aria-hidden="true"><span class="b">This bit</span></span><span class="w" aria-hidden="true"><span class="b">needs</span></span><span class="w" aria-hidden="true"><span class="b">a Mac.</span></span></h2>
+    <div class="foot"><p class="sub" id="why"></p>
+      <div class="acts"><button type="button" class="btn" id="share" hidden>Send it to your Mac</button><button type="button" class="btn" id="copylink">Copy link</button><a class="btn" href="demo.html" data-demo>Play the demo</a>
+      <button type="button" class="link" id="anyway" hidden>I have a chat.db file with me</button></div></div>
+  </div>
+
+  <div class="pane big" data-pane="oops" hidden>
+    <h2 class="words" tabindex="-1" id="oops-title"></h2>
+    <div class="foot"><p class="sub" id="oops-text"></p>
+      <div class="acts"><button type="button" class="btn dark" id="retry"></button><a class="btn" id="other" hidden></a></div></div>
+  </div>
+
+  <details class="fine">
+    <summary>What it reads</summary>
+    <div>
+      <p>The line downloads the program from GitHub and runs it on your Mac. It reads your message history and your contacts, changes neither, and saves your story as a page in its own folder. Full Disk Access is what macOS calls that permission. You can turn it off again afterwards.</p>
+      <p>No account, and your texts never leave your Mac. This site has no cookies and no tracking. Vercel hosts it and, like any host, can see that it was visited.</p>
+      <p><span id="offline"></span>The code is <a href="https://github.com/Gokul2003/imessage-wrapped" rel="noopener">open for anyone to check</a>. Not made by, or connected to, Apple or Spotify.</p>
+    </div>
+  </details>
+  <input type="file" id="pick" multiple hidden>
+</section>
+
+<!-- 3. The story player -->
+<section id="player" inert aria-label="Story">
+  <iframe id="frame" title="Demo story with made-up people"></iframe>
+  <iframe id="own" title="Your story"></iframe>
+  <button type="button" class="side l" id="leave"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>Close</button>
+  <button type="button" class="side r" id="act">Make yours</button>
+</section>
+
+<div id="let" hidden aria-hidden="true"><i></i><b>Let go.</b></div>
+<div id="open" aria-hidden="true"><i class="o-b"></i><span class="o-d"><i></i><i></i><i></i></span></div>
+<div id="fx" aria-hidden="true"></div>
+<p id="live" class="sr" role="status" aria-live="polite"></p>
+</body>
+</html>
