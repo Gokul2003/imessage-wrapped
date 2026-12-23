@@ -99,6 +99,8 @@ def _when(S):
         return ''
     a, b = _date(S.get('first_date')), _date(S.get('last_date'))
     if S.get('starts_late') and a and b:
+        if a == b:
+            return f'on {fmt_date(a)}'
         return f'from {fmt_md(a)} to {fmt_date(b)}'
     if S.get('partial') and S.get('through'):
         return f"in {label}, through {S['through']}"

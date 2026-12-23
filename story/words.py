@@ -29,7 +29,7 @@ _AVATAR_COLOURS = (('#6CC9FF', '#0E0E10'), ('#C3A6FF', '#0E0E10'), ('#8FEBC0', '
 AVATAR_CSS = """
 .av{flex:none;display:inline-grid;grid-template:100%/100%;place-items:center;width:var(--av,14cqw);aspect-ratio:1;border-radius:50%;overflow:hidden;
   container-type:size;vertical-align:middle;background:var(--av-bg);color:var(--av-ink)}
-.av img{display:block;width:100%;height:100%;object-fit:cover;-webkit-user-drag:none}
+.av img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 34%;-webkit-user-drag:none}
 .av b{font-size:42cqw;font-weight:800;line-height:1;letter-spacing:-.03em;white-space:nowrap}
 .av b.one{font-size:50cqw;letter-spacing:0}
 """

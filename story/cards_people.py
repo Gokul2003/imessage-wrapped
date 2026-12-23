@@ -132,6 +132,8 @@ def _span(S):
     a, b = to_date(S.get('first_date')), to_date(S.get('last_date'))
     if a is None or b is None:
         return None
+    if a == b:
+        return fmt_date(a)
     if S.get('mode') == 'all' or a.year != b.year:
         return f'{fmt_date(a) if a.year == b.year else fmt_month(a)} to {fmt_date(b)}'
     return f'{fmt_md(a)} to {fmt_md(b)}'
@@ -695,7 +697,7 @@ def card_summary(S):
     full = f'<a class="bt" data-stop href="{esc(href)}">Full report</a>' if href else ''
     slug = ''.join(c if c.isalnum() else '-' for c in label.replace('–', '-')).strip('-') or 'story'
     html = (f'<div class="ps{" wp" if faces else ""}">{"".join(out)}</div>'
-            f'<div class="bts"><button type="button" class="bt sv" data-stop data-file="imessage-wrapped-{esc(slug)}.png">Save image</button>'
+            f'<div class="bts"><button type="button" class="bt sv" data-stop data-file="year-in-yap-{esc(slug)}.png">Save image</button>'
             f'<button type="button" class="bt rp" data-stop>Replay</button>{full}</div>'
             '<p class="sr" role="status" aria-live="polite"></p>')
     return {'html': html, 'bg': INK, 'ink': CREAM, 'accent': LIME, 'duration': 30000,
@@ -740,7 +742,6 @@ CSS = r'''
 @@ .bub::after{content:"";position:absolute;bottom:0;width:var(--t);height:var(--t)}
 /* A picture that fills its box; without one, the initials do */
 @@ .av.sq{width:100%;height:100%;aspect-ratio:auto;border-radius:0}
-@@ .av.sq img{object-position:50% 34%}
 @@ .ty{display:flex;align-items:center;justify-content:center;gap:4%}
 @@ .ty b{width:11%;aspect-ratio:1;border-radius:50%;background:currentColor}
 @@ .bub.tl::after{right:calc(100% - .5px);background:radial-gradient(circle at 0 0,transparent calc(var(--t) - .5px),var(--c) var(--t))}

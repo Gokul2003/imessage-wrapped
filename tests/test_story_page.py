@@ -53,4 +53,4 @@ def test_a_photo_never_outgrows_its_frame():
     frame = re.search(r"\.av\{(.*?)\}", AVATAR_CSS, re.S).group(1)
     picture = re.search(r"\.av img\{(.*?)\}", AVATAR_CSS, re.S).group(1)
     assert "grid-template:100%/100%" in frame and "overflow:hidden" in frame
-    assert "width:100%;height:100%;object-fit:cover" in picture
+    assert "width:100%;height:100%;object-fit:cover;object-position:50% 34%" in picture      # faces sit above the middle

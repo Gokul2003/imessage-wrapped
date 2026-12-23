@@ -346,6 +346,7 @@ document.addEventListener('visibilitychange',()=>{
 addEventListener('blur',cancelGesture);
 addEventListener('hashchange',()=>{const i=find(location.hash);if(i!==cur)go(i)});
 function fit(){
+  if(!innerHeight)return; /* loaded in a frame that is still hidden: a resize comes when it shows */
   const w=innerWidth,h=innerHeight,short=h<616&&!(w<=600&&w/h<=.75);
   story.classList.toggle('is-short',short);story.style.setProperty('--fit',((h-16)/600).toFixed(4));
 }
