@@ -17,6 +17,10 @@ const device = /iPhone|iPod/.test(ua) ? 'iPhone' : /iPad/.test(ua) || touchMac ?
 const oldBrowser = () => typeof WebAssembly !== 'object' || typeof Worker !== 'function' || typeof DataTransferItem === 'undefined'
   || !DataTransferItem.prototype.webkitGetAsEntry || !CSS.supports('container-type', 'size') || !!engine.check?.();
 
+/* Until this page can make the story itself (engine.js), a Mac gets the app and the page takes no files */
+const inPage = !engine.fake, APP = 'Year-in-Yap.zip';      /* vercel.json says where that file really is */
+const first = () => device !== 'Mac' ? 'phone' : !inPage ? 'get' : oldBrowser() ? 'oops' : 'drop';
+
 /* ---------------------------------------------------------------- big words */
 function fit() {
   for (const el of document.querySelectorAll('.words')) {
@@ -216,7 +220,7 @@ async function load(what) {
 /* On a phone the story fills the screen, so its own header gets the way out. */
 function dress(what) {
   const d = inside(what).document, row = d.querySelector('#hud .row');
-  d.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); history.back(); } });
+  d.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); leave(); } });
   if (!row) return;
   const button = (label, icon, act) => {
     const b = d.createElement('button'); b.type = 'button'; b.className = 'host'; b.dataset.stop = ''; b.title = label; b.setAttribute('aria-label', label);
@@ -226,13 +230,13 @@ function dress(what) {
   css.textContent = '#hud .host svg{fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}@media (min-width:1000px) and (min-aspect-ratio:11/10){#hud .host{display:none}}';
   d.head.append(css);
   if (what === 'mine') button('Save this story', 'M12 4v10m-4.500-4 4.500 4.500L16.500 10M5 19.500h14', save);
-  button('Close', 'M6.500 6.500l11 11M17.500 6.500l-11 11', () => history.back());
+  button('Close', 'M6.500 6.500l11 11M17.500 6.500l-11 11', leave);
 }
 function save() {
   const a = document.createElement('a'), u = URL.createObjectURL(new Blob([mine], { type: 'text/html' }));
   a.href = u; a.download = 'my-imessage-wrapped.html'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 20000);
 }
-$('leave').addEventListener('click', () => history.back());
+$('leave').addEventListener('click', leave);
 $('act').addEventListener('click', e => { if (current === 'mine') save(); else toMake(e.currentTarget); });
 addEventListener('message', e => {
   if (e.source !== frameOf[current].contentWindow || diving || e.data?.wrapped !== 'make' || !Array.isArray(e.data.rect)) return;
@@ -264,8 +268,10 @@ async function toDemo() {
   if (ok && at === 'demo') cameFrom = send;
 }
 async function toMake(from) {
+  if (diving) return;
   intro?.skip();
   if (step !== 'work' && step !== 'ready') setStep(first(), true);
+  if (step === 'get') fetchApp();
   await dive(from, [C.lime, C.pink, TONE[step] || C.sun], { scatter: land.hidden ? [] : [...words.children], behind: async () => { push('make'); show('make'); enter(); warm(); } });
 }
 async function toYours() {
@@ -274,36 +280,57 @@ async function toYours() {
     try { await go; push('yours'); show('yours'); } catch (e) { fail(e); }
   } });
 }
+/* back to the front page. The colour that shrinks into the button is the one on screen */
+function toFront() {
+  let colour = at === 'make' ? getComputedStyle(make).backgroundColor : C.cobalt;
+  try { colour = at === 'demo' ? inside().document.getElementById('story').style.getPropertyValue('--bg').trim() || colour : colour; } catch { /* keep cobalt */ }
+  return surface(colour, send, () => { show(''); send.focus({ preventScroll: true, focusVisible: false }); });
+}
+/* one step back. Whoever came here by a direct link has nothing to go back to on this site */
+function leave() {
+  if (history.state?.where) return history.back();
+  history.replaceState(null, '', location.pathname + location.search); toFront();
+}
 addEventListener('popstate', () => {
   const where = location.hash.slice(1), was = at;
   const next = where === 'yours' ? (mine ? 'yours' : 'make') : ['demo', 'make'].includes(where) ? where : '';
   if (next === was) return;
-  if (next === '') {
-    let colour = was === 'make' ? getComputedStyle(make).backgroundColor : C.cobalt;
-    try { colour = was === 'demo' ? inside().document.getElementById('story').style.getPropertyValue('--bg').trim() || colour : colour; } catch { /* keep cobalt */ }
-    surface(colour, send, () => { show(''); send.focus({ preventScroll: true, focusVisible: false }); });
-  } else if (next === 'make') { show('make'); enter(); warm(); }
+  if (next === '') toFront();
+  else if (next === 'make') { show('make'); enter(); warm(); }
   else load(next === 'yours' ? 'mine' : 'demo').then(() => show(next));
 });
-send.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); toDemo(); });
-make.querySelector('[data-demo]').addEventListener('click', async e => { e.preventDefault(); const b = e.currentTarget, go = load('demo');
+/* on a Mac you get the app, everywhere else the demo */
+if (first() === 'get') { send.href = APP; receipt.textContent = 'Downloads the Mac app. Your texts stay on your Mac.'; }
+send.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (first() === 'get') toMake(send); else toDemo(); });
+for (const a of make.querySelectorAll('[data-demo]')) a.addEventListener('click', async e => { e.preventDefault(); const b = e.currentTarget, go = load('demo');
   await dive(b, [C.lime, C.pink, C.cobalt], { behind: async () => { try { await go; push('demo'); show('demo'); } catch { location.href = 'demo.html'; } } }); });
 $('back').addEventListener('click', () => {
   if (step === 'names') return go('drop');
   if (step === 'work') job?.abort();
-  if (history.state?.where) history.back(); else { history.replaceState(null, '', location.pathname + location.search); surface(getComputedStyle(make).backgroundColor, send, () => show('')); }
+  leave();
 });
 addEventListener('keydown', e => { if (e.key === 'Escape' && at === 'make' && !$('let').offsetWidth) $('back').click(); if (e.key === ' ' && e.target === send) { e.preventDefault(); send.click(); } });
 
 /* ---------------------------------------------------------------- make yours */
 const panes = Object.fromEntries([...make.querySelectorAll('[data-pane]')].map(p => [p.dataset.pane, p]));
-const TONE = { drop: C.sun, names: C.pink, work: C.violet, ready: C.lime, phone: C.sun, oops: C.coral };
+const TONE = { get: C.sun, drop: C.sun, names: C.pink, work: C.violet, ready: C.lime, phone: C.sun, oops: C.coral };
 const nothing = () => ({ messages: [], contacts: [], open: async () => null });
 let step = '', got = nothing(), job = null, offline = false;
-/* until this page can make the story itself, "Make yours" shows the line for Terminal and takes no files */
-const inPage = !engine.fake;
 make.querySelector('.segs').hidden = !inPage;
-const first = () => device !== 'Mac' ? 'phone' : inPage && oldBrowser() ? 'oops' : 'drop';
+
+/* The app. It starts to download with the click that leads here, once per visit. Safari unpacks it, other browsers do not. */
+let fetched = false;
+function fetchApp() {
+  if (fetched) return;
+  const a = document.createElement('a'); a.href = APP; a.download = ''; a.click();
+  onItsWay();
+}
+function onItsWay() {
+  fetched = true; live.textContent = 'The app is downloading';
+  $('get-title').textContent = 'Now open\u00a0it.'; $('get-first').hidden = true; $('get-again').hidden = false;
+}
+$('get-first').firstElementChild.addEventListener('click', () => { onItsWay(); $('get-title').focus({ preventScroll: true }); });
+make.querySelector(/Safari\//.test(ua) && !/Chrom|Edg|OPR|Android/.test(ua) ? '.zipped' : '.unzipped').remove();
 
 function setStep(s, quiet) {
   step = s; make.dataset.step = s;
@@ -526,7 +553,7 @@ if (begin === 'make') { show('make'); warm(); open(); enter(); }
 else if (begin === 'demo') { opening.style.animation = 'none'; load('demo').then(() => { opening.remove(); show('demo'); }, () => { location.href = 'demo.html'; }); }
 else {
   if (begin) history.replaceState(null, '', location.pathname + location.search);
-  open().then(() => { if (!at) load('demo').catch(() => {}); });   /* fetched once the opening is over, so nothing stutters */
+  open().then(() => { if (!at && first() !== 'get') load('demo').catch(() => {}); });   /* fetched once the opening is over, so nothing stutters */
 }
 reduce.addEventListener('change', fit);
 /* for tests only: jump to a state without files */

@@ -1,0 +1,618 @@
+--- a/analysis/content.py
++++ b/analysis/content.py
+@@ -9,8 +9,6 @@
+ import emoji
+ import numpy as np
+ import pandas as pd
+-from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+-from sklearn.decomposition import NMF
+ from config import BORING_PHRASES, BORING_WORDS
+ 
+ ATTACHMENT_CHAR = '\ufffc'
+@@ -244,6 +242,7 @@
+ 
+ def get_top_phrases_by_year(df, n_phrases=20):
+     """Get top phrases for each year, excluding boring ones and deduplicating."""
++    from sklearn.feature_extraction.text import CountVectorizer     # late: the story runs without it
+     sent = _clean_sent_texts(df)
+ 
+     results = []
+@@ -305,6 +304,7 @@
+ 
+ def get_unique_words_by_year(df, n_words=10):
+     """Find words that spiked in specific years using TF-IDF."""
++    from sklearn.feature_extraction.text import TfidfVectorizer
+     sent = _clean_sent_texts(df)
+     if sent.empty:
+         return pd.DataFrame(columns=['year', 'word', 'tfidf_score'])
+@@ -469,6 +469,7 @@
+ 
+ def _fit_tfidf(texts, n_components, max_features, min_df, max_df):
+     """Fit a uni+bigram TF-IDF, relaxing min_df/max_df if the vocabulary is too small for NMF."""
++    from sklearn.feature_extraction.text import TfidfVectorizer
+     attempts = [(min_df, max_df), (2, 0.9), (1, 0.95)]
+     last_err = None
+     for mn, mx in attempts:
+@@ -493,6 +494,7 @@
+ def _fit_nmf(X, n_components):
+     """Topics as non-negative factors. Quiet: Apple's math library sets off numpy warnings about
+     results that are fine, and a fit that stops at max_iter is good enough here."""
++    from sklearn.decomposition import NMF
+     with np.errstate(all='ignore'), warnings.catch_warnings():
+         warnings.simplefilter('ignore')
+         return NMF(n_components=n_components, random_state=42, max_iter=500).fit(X)
+--- a/analysis/report_inputs.py
++++ b/analysis/report_inputs.py
+@@ -40,11 +40,13 @@
+ )
+ 
+ 
+-def build_report_inputs(df_all, drop_log, year=None):
++def build_report_inputs(df_all, drop_log, year=None, story_only=False):
+     """The keyword arguments of generate_report. Also saves the data files.
+ 
+     df_all: counted messages of every year. drop_log: [message_id, year, reason, is_group] of the rest.
+     year: the year to report on; None = everything.
++    story_only: just what story.generate_story uses. No charts, topics or moods, and no files, so
++    scikit-learn, nltk and pyarrow are not needed (the app runs this way).
+     """
+     year_mode = year is not None
+     # Focus year: the requested year, or the latest one in the data for the all-time report
+@@ -56,6 +58,12 @@
+     direct, _ = split_direct_group(df)
+     direct_all, _ = split_direct_group(df_all)
+     direct_fy = direct_all[direct_all['year'] == focus_year]
++    if story_only:
++        stats = _stats(df, direct, drop_log, focus_year, year_mode)
++        return dict(total_messages=stats['total_messages'], total_sent=stats['total_sent'],
++                    total_received=stats['total_received'], total_contacts=stats['total_contacts'],
++                    top_contacts=get_top_contacts_alltime(direct), top_by_year=get_top_contacts_by_year(direct),
++                    monthly_top_2025=_top_per_month(direct_fy), year_mode=year_mode, focus_year=focus_year, stats=stats)
+ 
+     print("\n[3/6] Analyzing people and times...")
+     top_contacts = get_top_contacts_alltime(direct)
+@@ -97,21 +105,9 @@
+ 
+     insights, window = build_insights(direct_all, df_all, focus_year, year_mode)
+ 
+-    log = drop_log[drop_log['year'] == focus_year] if year_mode else drop_log
+-    stats = build_stats(df, mode='year' if year_mode else 'all', focus_year=focus_year,
+-                        excluded=count_excluded(log), streaks=get_longest_streaks(direct))
+-    stats['excluded_by_kind'] = {'direct': count_excluded(log[~log['is_group'].astype(bool)]),
+-                                 'group': count_excluded(log[log['is_group'].astype(bool)])}
++    stats = _stats(df, direct, drop_log, focus_year, year_mode)
+     stats['deep_dive_year'] = focus_year
+     stats['insight_window'] = window
+-    stats['timezone'] = TIMEZONE
+-    if year_mode:
+-        d, g = stats['direct'], stats['group']
+-        print(f"In {focus_year}: {stats['total_messages']:,} messages = {d['total']:,} with {d['people']:,} people "
+-              f"+ {g['total']:,} in {g['chats']:,} groups")
+-    for problem in find_mismatches(stats, df):
+-        print(f"WARNING: the numbers do not add up: {problem}")
+-
+     _write_json(f"stats_{focus_year}.json" if year_mode else "stats.json", stats)
+     if not year_mode:
+         moods = [c for c in scored.columns if c.startswith('sentiment_')]
+@@ -146,6 +142,23 @@
+     )
+ 
+ 
++def _stats(df, direct, drop_log, focus_year, year_mode):
++    """The headline numbers, checked: a total that does not add up is printed as a warning."""
++    log = drop_log[drop_log['year'] == focus_year] if year_mode else drop_log
++    stats = build_stats(df, mode='year' if year_mode else 'all', focus_year=focus_year,
++                        excluded=count_excluded(log), streaks=get_longest_streaks(direct))
++    stats['excluded_by_kind'] = {'direct': count_excluded(log[~log['is_group'].astype(bool)]),
++                                 'group': count_excluded(log[log['is_group'].astype(bool)])}
++    stats['timezone'] = TIMEZONE
++    if year_mode:
++        d, g = stats['direct'], stats['group']
++        print(f"In {focus_year}: {stats['total_messages']:,} messages = {d['total']:,} with {d['people']:,} people "
++              f"+ {g['total']:,} in {g['chats']:,} groups")
++    for problem in find_mismatches(stats, df):
++        print(f"WARNING: the numbers do not add up: {problem}")
++    return stats
++
++
+ def _chart(build, data, **options):
+     """A chart, or None when there is nothing to draw (the report leaves it out)."""
+     return build(data, **options) if len(data) else None
+--- a/config.py
++++ b/config.py
+@@ -4,7 +4,8 @@
+ can run on any Mac (or on a made-up one, in tests):
+ 
+     WRAPPED_DB                 path of chat.db
+-    WRAPPED_ADDRESSBOOK        AddressBook database (a file, or a folder to search); the Contacts
++    WRAPPED_ADDRESSBOOK        AddressBook database, or cards exported from Contacts as .vcf (a file, or
++                               a folder to search); the Contacts
+                                framework is not used when this is set
+     WRAPPED_OUTPUT_DIR         where reports and data files go
+     WRAPPED_TIMEZONE           zone name such as Europe/London, instead of the Mac's own
+--- a/contacts.py
++++ b/contacts.py
+@@ -13,6 +13,7 @@
+ import config
+ from config import (CONTACT_OVERRIDES_PATH, DATA_DIR, EXCLUDED_CONTACTS, MIN_TWO_WAY_RATIO,
+                     SHORT_CODE_MAX_DIGITS, UNSAVED_MIN_EACH_WAY)
++import vcard
+ from database import open_readonly, table_columns
+ 
+ ADDRESSBOOK_DIR = Path.home() / "Library/Application Support/AddressBook"
+@@ -247,6 +248,11 @@
+     """ContactBook from the AddressBook databases (one per account). Needs only Full Disk Access."""
+     book = ContactBook()
+     where = Path(config.ADDRESSBOOK_PATH or ADDRESSBOOK_DIR)
++    if vcard.files(where):
++        for number, card in enumerate(vcard.read(where)):
++            book.add(f'card {number}', card.first, card.last, card.nickname, card.organization, card.phones, card.emails)
++        book.source = 'the exported address cards'
++        return book
+     files = []
+     try:
+         if where.is_file():
+--- a/database.py
++++ b/database.py
+@@ -1,6 +1,8 @@
+ """Open Apple's SQLite databases read-only, with clear messages when macOS says no."""
+ import errno
++import os
+ import sqlite3
++import struct
+ from pathlib import Path
+ 
+ import config
+@@ -40,6 +42,82 @@
+     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+ 
+ 
++def _wal_pages(path, page_size):
++    """(pages in the -wal file up to its last finished change, database size in pages after that change)."""
++    pages, waiting, size = set(), set(), 0
++    try:
++        with open(path, 'rb') as f:
++            head = f.read(32)
++            if len(head) < 32 or struct.unpack('>I', head[:4])[0] & ~1 != 0x377f0682:
++                return pages, size
++            while True:
++                frame = f.read(24)
++                if len(frame) < 24 or frame[8:16] != head[16:24]:   # left over from before the last reset
++                    return pages, size
++                number, after = struct.unpack('>II', frame[:8])
++                waiting.add(number)
++                if after:                                           # this frame completes a change
++                    pages, waiting, size = pages | waiting, set(), after
++                f.seek(page_size, os.SEEK_CUR)
++    except OSError:
++        return pages, size
++
++
++def check_history():
++    """Whether chat.db comes with the -wal file that belongs to it. Messages writes there first, so the
++    newest messages can be in that file only.
++
++    Returns {'wal': 'used' | 'empty' | 'missing' | 'not needed', 'saved_until': unix time}: with 'missing',
++    anything after saved_until may not be there. Raises WrappedError when the two files are from
++    different moments, because the counts would then be silently wrong.
++    """
++    path = Path(config.CHAT_DB_PATH)
++    try:
++        with open(path, 'rb') as f:
++            head = f.read(100)
++    except OSError:
++        head = b''
++    if not head.startswith(b'SQLite format 3') or len(head) < 100:
++        connect_db().close()                                        # says what is wrong, in the usual words
++        raise WrappedError(f"{path} is not a Messages database.")
++    page_size = struct.unpack('>H', head[16:18])[0]
++    page_size = 65536 if page_size == 1 else page_size
++    out = {'wal': 'not needed', 'saved_until': os.path.getmtime(path)}
++    wal = Path(f'{path}-wal')
++    if head[18] != 2:                                               # not in write-ahead mode
++        return out
++    if not wal.exists():
++        return {**out, 'wal': 'missing'}
++    pages, size = _wal_pages(wal, page_size)
++    mismatch = WrappedError(f"{path.name} and {wal.name} are from different moments, so messages would be missing. "
++                            "Copy chat.db, chat.db-wal and chat.db-shm again, all at the same time.")
++    length = os.path.getsize(wal)
++    if length > 32 and (length - 32) % (page_size + 24):            # a copy that stopped half way
++        raise mismatch
++    if not pages:
++        return {**out, 'wal': 'empty'}
++    # Pages beyond the end of chat.db must all be in the -wal file (SQLite never uses the one at 1 GB)
++    on_disk, unused = os.path.getsize(path) // page_size, 0x40000000 // page_size + 1
++    if any(n not in pages for n in range(on_disk + 1, size + 1) if n != unused):
++        raise mismatch
++    # Message numbers only go up, so the -wal file can never take us back
++    last = []
++    for options in ('mode=ro&immutable=1', 'mode=ro'):              # without the -wal file, and with it
++        conn = sqlite3.connect(f"{path.resolve().as_uri()}?{options}", uri=True)
++        try:
++            last.append((conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'message'").fetchone() or [0])[0])
++            conn.execute("SELECT 1 FROM message LIMIT 1").fetchone()
++        except sqlite3.DatabaseError:                               # fine alone, broken together
++            if last:
++                raise mismatch
++            last.append(0)
++        finally:
++            conn.close()
++    if last[1] < last[0]:
++        raise mismatch
++    return {**out, 'wal': 'used'}
++
++
+ def connect_db():
+     """Connect to the Messages database. Raises WrappedError when it cannot be read."""
+     path = Path(config.CHAT_DB_PATH)
+--- a/extract.py
++++ b/extract.py
+@@ -62,12 +62,15 @@
+     conn = connect_db()
+     try:
+         total = conn.execute("SELECT COUNT(*) FROM message").fetchone()[0] or 1
+-        for column in sorted({'destination_caller_id', 'account'} & table_columns(conn, 'message')):
+-            for h, n in conn.execute(f"SELECT {column}, COUNT(*) FROM message GROUP BY 1"):
+-                key = normalize_handle(h)
+-                if key:
+-                    used[key] = used.get(key, 0) + n
+-                    spelling[key] = re.sub(r'^[ep]:', '', h, flags=re.I)
++        columns = sorted({'destination_caller_id', 'account'} & table_columns(conn, 'message'))
++        if columns:                                     # both at once: each query reads the whole table
++            pair = ', '.join(columns)
++            for *handles, n in conn.execute(f"SELECT {pair}, COUNT(*) FROM message GROUP BY {pair}"):
++                for h in handles:
++                    key = normalize_handle(h)
++                    if key:
++                        used[key] = used.get(key, 0) + n
++                        spelling[key] = re.sub(r'^[ep]:', '', h, flags=re.I)
+         for h, n in conn.execute("SELECT h.id, COUNT(*) FROM message m JOIN handle h ON h.ROWID = m.handle_id "
+                                  "WHERE m.is_from_me = 0 GROUP BY 1"):
+             if used.get(normalize_handle(h), n + 1) <= n:
+@@ -282,11 +285,12 @@
+ def _add_time_columns(df):
+     df['timestamp'] = df['unix_ms'] / 1000
+     df['datetime'] = _local_time(df.pop('unix_ms'))
+-    df['year'] = df['datetime'].dt.year
+-    df['month'] = df['datetime'].dt.month
+-    df['day_of_week'] = df['datetime'].dt.day_of_week
+-    df['hour'] = df['datetime'].dt.hour
+-    df['date'] = df['datetime'].dt.date
++    local = df['datetime'].dt.tz_localize(None)         # once: pandas works out the time zone row by row
++    df['year'] = local.dt.year
++    df['month'] = local.dt.month
++    df['day_of_week'] = local.dt.day_of_week
++    df['hour'] = local.dt.hour
++    df['date'] = local.dt.date
+     return df
+ 
+ 
+@@ -328,6 +332,8 @@
+     own, people = _normalized(exclude_handles), people or {}
+     conn = connect_db()
+     try:
++        conn.execute("BEGIN")                           # one moment in time for all three queries
++        rows = conn.execute("SELECT COUNT(*) FROM message").fetchone()[0]       # answered from an index
+         chats = {c['chat_id']: c for c in _load_chats(conn, own, people)}
+         df = pd.read_sql_query(_message_query(conn, config.now().timestamp()), conn)
+     except (sqlite3.Error, pd.errors.DatabaseError) as e:
+@@ -337,6 +343,9 @@
+     if df.empty:
+         raise WrappedError(EMPTY_DATABASE_HELP)
+     df = df.drop_duplicates('message_id')  # filed in two chats: still one message
++    if len(df) != rows:
++        raise WrappedError(f"The Messages database at {config.CHAT_DB_PATH} is damaged or half copied: it lists "
++                           f"{rows:,} rows but {len(df):,} can be read. Copy the whole Messages folder again.")
+     print(f"Rows in the database: {len(df):,}")
+ 
+     for column in ('is_group', 'chat_key', 'contact_id'):
+--- a/photos.py
++++ b/photos.py
+@@ -27,12 +27,18 @@
+ from pathlib import Path
+ from urllib.parse import quote
+ 
++import vcard
++
+ SIPS = '/usr/bin/sips'
+ DEFAULT_CHAT_DB = '~/Library/Messages/chat.db'
+ JPEG_QUALITY = 80
+ MAX_ORIGINAL = 300 * 1000        # an unconverted original is embedded only below this size
+ MAX_INPUT = 40 * 1000 * 1000     # ignore absurdly large files
+ DIRECT_STYLE = 45                # chat.style of a one-on-one chat
++
++# The app sets these: it has no sips, and opens group photos only when they are asked for.
++convert_images = None            # function({key: image bytes}, longest side) -> {key: data URI}
++on_missing_file = None           # function(path), told about every group photo that is not on disk
+ 
+ # load() returns the card's images as bytes, best first (thumbnail, then full image).
+ _Card = namedtuple('_Card', 'name handles load')
+@@ -374,8 +380,8 @@
+ def _database_files():
+     override = os.environ.get('WRAPPED_ADDRESSBOOK')
+     root = Path(override or '~/Library/Application Support/AddressBook').expanduser()
+-    if root.is_file():
+-        return [root]
++    if root.is_file() or vcard.files(root):
++        return [] if vcard.files(root) else [root]
+     os.listdir(root)                  # raises when the folder is missing or access is denied
+     files = sorted(root.glob('**/AddressBook-v*.abcddb'))
+     if not files:
+@@ -385,6 +391,10 @@
+ 
+ def _database_cards():
+     """Cards from every account's database. Raises only when none of them can be read."""
++    root = Path(os.environ.get('WRAPPED_ADDRESSBOOK') or '.').expanduser()
++    if os.environ.get('WRAPPED_ADDRESSBOOK') and vcard.files(root):
++        return [_Card(card.name, card.phones + card.emails, lambda photo=card.photo: [photo] if photo else [])
++                for card in vcard.read(root) if card.phones or card.emails]
+     cards, error = [], None
+     files = _database_files()
+     for db in files:
+@@ -493,6 +503,8 @@
+     try:
+         return _read_file(path)       # missing when the file was offloaded to iCloud
+     except OSError:
++        if on_missing_file:
++            on_missing_file(str(path))
+         return None
+ 
+ 
+@@ -568,6 +580,8 @@
+     batch = {k: data for k, data in batch.items() if _is_image(data)}
+     if not batch:
+         return {}
++    if convert_images:
++        return convert_images(batch, size)
+     uris = {}
+     with tempfile.TemporaryDirectory(prefix='wrapped-photos-') as tmp:
+         out = os.path.join(tmp, 'out')
+--- a/story/data.py
++++ b/story/data.py
+@@ -1133,6 +1133,12 @@
+ 
+ def build_story_data(report_kwargs, df=None, df_all=None, photos=True):
+     """The S dict for the story cards. Never raises; anything unavailable is None."""
++    S, c = prepare_story_data(report_kwargs, df, df_all)
++    return add_faces(S, c, photos)
++
++
++def prepare_story_data(report_kwargs, df=None, df_all=None):
++    """(S without initials and pictures, what add_faces needs to add them)."""
+     S = dict.fromkeys(_HEAD_KEYS)
+     S.update(dict.fromkeys(k for k, _ in _BUILDERS))
+     S.update(persona=None, photos={}, initials={}, my_photo=None)
+@@ -1140,7 +1146,7 @@
+         c = _Ctx(report_kwargs, df, df_all)
+     except Exception as e:
+         _warn('everything', e)
+-        return S
++        return S, None
+     try:
+         _headline(c, S)
+     except Exception as e:
+@@ -1150,11 +1156,20 @@
+             S[key] = fn(c)
+         except Exception as e:
+             _warn(key, e)
+-    for key, fn in (('persona', lambda: S.update(persona=_persona(c, S))), ('photos', lambda: _add_faces(c, S, photos))):
+-        try:
+-            fn()
+-        except Exception as e:
+-            _warn(key, e)
++    try:
++        S.update(persona=_persona(c, S))
++    except Exception as e:
++        _warn('persona', e)
++    return S, c
++
++
++def add_faces(S, c, photos=True):
++    """S with initials and, unless photos is False, pictures: plain values only, ready for JSON."""
++    try:
++        if c is not None:
++            _add_faces(c, S, photos)
++    except Exception as e:
++        _warn('photos', e)
+     S = _plain(S)
+     json.dumps(S, allow_nan=False)
+     return S
+--- a/vcard.py
++++ b/vcard.py
+@@ -0,0 +1,81 @@
++"""Read address cards exported from Contacts (File > Export > Export vCard, or cards dragged to the desktop)."""
++import base64
++import binascii
++import quopri
++import re
++from collections import namedtuple
++from pathlib import Path
++
++Card = namedtuple('Card', 'name first last nickname organization phones emails photo')
++
++
++def files(where):
++    """The .vcf files at a path: itself, or those in a folder."""
++    where = Path(where)
++    if where.suffix.lower() == '.vcf':
++        return [where] if where.is_file() else []
++    return sorted(p for p in where.glob('*.[vV][cC][fF]') if p.is_file()) if where.is_dir() else []
++
++
++def read(where):
++    """Every card in the .vcf file or files at `where`."""
++    cards = []
++    for path in files(where):
++        cards += parse(path.read_bytes().decode('utf-8', 'replace'))
++    return cards
++
++
++def parse(text):
++    """The cards in the text of a .vcf file (vCard 2.1, 3.0 and 4.0)."""
++    lines = re.sub(r'\r\n?', '\n', text)
++    lines = re.sub(r'=\n(?=[^\n]*=[0-9A-F]{2})', '', lines)         # 2.1 breaks encoded text with a '=' at the end
++    lines = re.sub(r'\n[ \t]', '', lines).split('\n')               # a line that starts with a space goes on
++    cards, fields = [], None
++    for line in lines:
++        head, colon, value = line.partition(':')
++        name, *options = head.split(';')
++        name = name.split('.')[-1].strip().upper()                  # 'item1.TEL' is a TEL
++        if name == 'BEGIN' and value.strip().upper() == 'VCARD':
++            fields = {}
++        elif name == 'END' and fields is not None:
++            cards.append(_card(fields))
++            fields = None
++        elif colon and fields is not None:
++            fields.setdefault(name, []).append((';'.join(options).upper(), value))
++    return cards
++
++
++def _parts(field):
++    """The ;-separated parts of a field, unescaped."""
++    options, value = field
++    if 'QUOTED-PRINTABLE' in options:
++        value = quopri.decodestring(value.encode()).decode('utf-8', 'replace')
++    parts = re.split(r'(?<!\\);', value)
++    return [re.sub(r'\\([\\;,:])', r'\1', re.sub(r'\\[nN]', ' ', p)).strip() for p in parts]
++
++
++def _photo(fields):
++    for options, value in fields.get('PHOTO', []):
++        if value.startswith('data:'):
++            value = value.partition(',')[2]
++        elif 'BASE64' not in options and 'ENCODING=B' not in options:
++            continue                                                # a link: the report never goes online
++        try:
++            return base64.b64decode(''.join(value.split()))
++        except (binascii.Error, ValueError):
++            continue
++    return None
++
++
++def _card(fields):
++    def first(name):
++        return _parts(fields[name][0]) if fields.get(name) else ['']
++
++    last, given = (first('N') + [''])[:2]
++    nickname, organization, full = first('NICKNAME')[0], first('ORG')[0], first('FN')[0]
++    if not (last or given or nickname or organization):
++        given = full
++    name = ' '.join(filter(None, (given, last))) or nickname or organization
++    phones = [re.sub(r'^tel:', '', _parts(f)[0], flags=re.I) for f in fields.get('TEL', [])]
++    emails = [re.sub(r'^mailto:', '', _parts(f)[0], flags=re.I) for f in fields.get('EMAIL', [])]
++    return Card(name, given, last, nickname, organization, [p for p in phones if p], [e for e in emails if e], _photo(fields))
+--- a/webstory.py
++++ b/webstory.py
+@@ -0,0 +1,111 @@
++"""The app's way in: the same counting and story code as main.py, on the files the app was allowed to read.
++
++It runs inside the app's web view (Pyodide). worker.js puts the files where a Mac keeps them,
++under $HOME, then calls load(), prepare(), wanted_images() and render(), in that order. Each step
++returns JSON, {"error": "..."} when something expected went wrong.
++"""
++import gc
++import hashlib
++import json
++import os
++import sqlite3
++from pathlib import Path
++
++import config
++import main
++import photos
++from analysis.report_inputs import build_report_inputs
++from database import check_history
++from story.data import add_faces, prepare_story_data
++from story.shell import render_story
++
++CARDS = Path.home() / 'cards'               # address cards exported from Contacts (.vcf), if any were given
++MESSAGES = Path.home() / 'Library/Messages'
++
++_now = {}                                   # what one step leaves for the next
++
++
++def _step(function):
++    def run(*args):
++        try:
++            return json.dumps(function(*args), ensure_ascii=False, default=str)
++        except config.WrappedError as e:
++            return json.dumps({'error': str(e)})
++        except sqlite3.Error as e:
++            return json.dumps({'error': f'The Messages database could not be read ({e}).'})
++    return run
++
++
++def forget():
++    """Let go of the data of the last run, and the memory it takes."""
++    _now.clear()
++    gc.collect()
++
++
++@_step
++def load():
++    """Read and count everything. Returns the years there are, and whether the newest messages are in."""
++    forget()
++    config.ADDRESSBOOK_PATH = CARDS if CARDS.is_dir() else None
++    os.environ.pop('WRAPPED_ADDRESSBOOK', None)
++    if config.ADDRESSBOOK_PATH:
++        os.environ['WRAPPED_ADDRESSBOOK'] = str(CARDS)              # photos.py reads this one
++    history = check_history()
++    df, dropped = main.load_messages()
++    _now.update(df=df, dropped=dropped)
++    years = df.groupby('year').size()
++    return {'history': history, 'years': {int(y): int(n) for y, n in years.items()}, 'total': int(len(df)),
++            'saved_names': bool(df['contact_name'].dropna().map(lambda n: not n.startswith('Unsaved')).any())}
++
++
++@_step
++def prepare(year=None, pictures=True):
++    """Everything for the story but the pictures. Returns the group photo files that are still needed."""
++    df_all = _now['df']
++    kw = build_report_inputs(df_all, _now['dropped'], year, story_only=True)
++    S, context = prepare_story_data(kw, df=df_all if year is None else df_all[df_all['year'] == year], df_all=df_all)
++    _now.update(S=S, context=context, stats=kw['stats'], pictures=pictures)
++    missing = []
++    photos.on_missing_file, photos.convert_images = missing.append, lambda batch, size: {}
++    try:
++        if pictures:
++            add_faces(dict(S), context)
++    finally:
++        photos.on_missing_file = None
++    inside = [p for p in map(Path, dict.fromkeys(missing)) if MESSAGES in p.parents]
++    return {'attachments': [str(p.relative_to(MESSAGES)) for p in inside]}
++
++
++def _key(data, size):
++    return f'{hashlib.sha1(data).hexdigest()}-{size}'
++
++
++def wanted_images():
++    """[(key, image bytes, longest side)] of every picture that may be shown."""
++    wanted = {}
++
++    def collect(batch, size):
++        wanted.update((_key(data, size), (data, size)) for data in batch.values())
++        return {}
++
++    photos.convert_images = collect
++    if _now['pictures']:
++        add_faces(dict(_now['S']), _now['context'])
++    return [(key, data, size) for key, (data, size) in wanted.items()]
++
++
++def render(pictures='{}'):
++    """The finished page. pictures: JSON {key: data URI}, made by worker.js from wanted_images()."""
++    ready = json.loads(pictures)
++    photos.convert_images = lambda batch, size: {
++        name: ready[_key(data, size)] for name, data in batch.items() if _key(data, size) in ready}
++    _now['final'] = add_faces(_now['S'], _now['context'], _now['pictures'])
++    # WebKit decodes large pictures in the background and leaves the frame empty meanwhile: when a card comes in, and after a resize
++    return render_story(_now['final']).replace('<img src="data:', '<img decoding="sync" src="data:')
++
++
++def numbers():
++    """The story's data and the headline numbers, for tests that compare this with a run on a Mac."""
++    return json.dumps({'S': _now['final'], 'stats': _now['stats'],
++                       'reasons': {f'{r}/{"group" if g else "direct"}': int(n) for (r, g), n in
++                                   _now['dropped'].groupby(['reason', 'is_group']).size().items()}}, default=str)

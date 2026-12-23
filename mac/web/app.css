@@ -1,0 +1,80 @@
+/* The website's look: flat colour, giant type, chat bubbles. Sizes in vw/vh only, so that even an old WebKit can show the
+   screen that says it is too old. The top 30px belong to the window's own buttons. */
+:root{--cobalt:#2B4BFF;--coral:#FF5A3C;--lime:#D4FF3A;--pink:#FF9BD2;--violet:#6B2BFF;--sun:#FFC21A;--ink:#0E0E10;--cream:#FFF3E0;
+  --spring:cubic-bezier(.3,1.5,.5,1);--out:cubic-bezier(.2,.9,.25,1);--pad:clamp(34px,5vw,84px)}
+*,*::before,*::after{box-sizing:border-box}
+*{margin:0}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:var(--coral)}
+body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;color:var(--ink);line-height:1.3;-webkit-font-smoothing:antialiased;cursor:default;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;padding:0;border:0;background:none;cursor:pointer}
+ol{list-style:none;padding:0}
+[hidden]{display:none!important}
+h2:focus{outline:none}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;padding:44px var(--pad) clamp(20px,4vh,44px);overflow:hidden;background:var(--bg)}
+#home{--bg:var(--coral)}#work{--bg:var(--violet);color:var(--cream)}#oops{--bg:var(--sun)}
+
+/* one word per message */
+.words{--fs:min(14.6vw,23vh);font-size:var(--fs);font-weight:900;letter-spacing:-.05em;line-height:.9;flex:1;display:grid;grid-template-columns:auto auto;grid-auto-rows:max-content;justify-content:start;align-content:center;gap:.075em}
+.w{display:block;width:max-content}
+.b{--t:.2em;display:block;position:relative;padding:.13em .3em .2em .25em;border-radius:.37em;background:var(--cream);white-space:nowrap;transform-origin:0 100%}
+.tail{border-bottom-left-radius:0}
+.tail::after,.send::after,.thread .now::after{content:"";position:absolute;bottom:0;width:var(--t);height:var(--t)}
+.tail::after{right:calc(100% - .5px);background:radial-gradient(circle at 0 0,transparent calc(var(--t) - .5px),var(--cream) var(--t))}
+.tap{position:absolute;right:-.7em;top:-.6em;width:1.62em;height:1.62em;border-radius:50%;display:grid;place-items:center;background:var(--lime);box-shadow:0 0 0 .16em var(--bg);font-size:.27em;font-style:normal;letter-spacing:-.03em;line-height:1}
+#oops .words{--fs:min(12vw,20vh);display:flex;flex-direction:column;align-items:flex-start;justify-content:center}
+#oops .words:has(+ .foot li:nth-child(4)){--fs:min(9.5vw,15vh)}       /* a long list needs the room */
+
+.foot{display:flex;align-items:flex-end;justify-content:space-between;gap:44px}
+.sub{font-size:clamp(19px,min(2.5vw,4vh),36px);font-weight:700;letter-spacing:-.02em;line-height:1.15;max-width:16em;text-wrap:balance}
+.mark{position:absolute;top:38px;left:var(--pad);display:flex;align-items:center;gap:9px;font-size:17px;font-weight:800;letter-spacing:-.02em}
+.mark svg{width:24px;height:20px;fill:currentColor}
+#oops .sub{max-width:24em}
+.reply{flex:none;display:flex;flex-direction:column;align-items:flex-end;margin-right:14px}
+.send{--t:.2em;position:relative;font-size:clamp(38px,min(6.2vw,10.4vh),104px);padding:.22em .44em .3em;border-radius:.52em;border-bottom-right-radius:0;background:var(--cobalt);color:var(--cream);font-weight:900;letter-spacing:-.05em;line-height:1;white-space:nowrap;transform-origin:100% 100%;transition:scale .18s var(--spring)}
+.send::after{left:calc(100% - .5px);background:radial-gradient(circle at 100% 0,transparent calc(var(--t) - .5px),var(--cobalt) var(--t))}
+.send:hover{scale:1.035}.send:active{scale:.96}
+.send:focus-visible{outline:4px solid var(--ink);outline-offset:4px}
+.receipt,.fine{margin-top:.6em;font-size:clamp(14px,1.4vw,19px);font-weight:700}
+.receipt:empty{display:none}
+.how{margin-top:18px;display:grid;gap:9px;counter-reset:n;font-size:clamp(16px,1.6vw,22px);font-weight:700;letter-spacing:-.01em}
+.how:empty{display:none}
+.how li{counter-increment:n;position:relative;padding-left:2em}
+.how li::before{content:counter(n);position:absolute;left:0;top:-.08em;width:1.5em;height:1.5em;border-radius:50%;display:grid;place-items:center;background:var(--ink);color:var(--bg);font-weight:900}
+
+/* each real step is a message */
+.two{flex-direction:row;align-items:center;justify-content:space-between;gap:5vw}
+.two>div{flex:1;min-width:0}
+#work h2{font-size:clamp(44px,min(7.4vw,13vh),128px);font-weight:900;letter-spacing:-.052em;line-height:.9;text-wrap:balance}
+.count{margin-top:.4em;font-size:clamp(28px,4vw,68px);font-weight:900;letter-spacing:-.05em;line-height:1;color:var(--lime);font-variant-numeric:tabular-nums}
+.count:empty{display:none}
+.lead{margin-top:1.1em;font-size:clamp(17px,1.6vw,24px);font-weight:600;line-height:1.35;max-width:25em}
+.thread{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:10px;padding-right:20px;font-size:clamp(22px,min(3.6vw,6vh),58px);font-weight:900;letter-spacing:-.045em;line-height:1}
+.thread li{position:relative;display:flex;align-items:center;gap:.5em;min-height:1.95em;padding:.3em .7em .38em;border-radius:.72em;background:var(--cream);color:var(--ink)}
+.thread .next{background:none;color:var(--cream);box-shadow:inset 0 0 0 3px rgba(255,243,224,.42)}
+.thread .now{--t:.45em;background:var(--lime);border-bottom-right-radius:0}
+.thread .now::after{left:calc(100% - .5px);background:radial-gradient(circle at 100% 0,transparent calc(var(--t) - .5px),var(--lime) var(--t))}
+.thread svg{width:.9em;height:.9em;fill:none;stroke:currentColor;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+.dots{display:flex;gap:.14em;align-items:center}
+.dots i{width:.24em;height:.24em;border-radius:50%;background:currentColor;animation:type .9s ease-in-out infinite}
+.dots i:nth-child(2){animation-delay:.13s}.dots i:nth-child(3){animation-delay:.26s}
+@keyframes type{0%,55%,100%{transform:none;opacity:1}25%{transform:translateY(-45%);opacity:.55}}
+
+/* the story fills the window; the years sit beside the card, or above it when the window is narrow */
+#player{position:fixed;inset:0;background:var(--cobalt)}
+#story{position:absolute;inset:0;width:100%;height:100%;border:0}
+#years{position:absolute;top:34px;right:22px;display:flex;gap:4px;padding:4px;border-radius:24px;background:var(--ink)}
+#years button{height:38px;padding:0 15px;border-radius:19px;color:var(--cream);font-size:16px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
+#years button[aria-pressed=true]{background:var(--lime);color:var(--ink)}
+#years button:hover:not([aria-pressed=true]){background:rgba(255,243,224,.16)}
+#years button:focus-visible,#photos:focus-visible{outline:3px solid var(--lime);outline-offset:3px}
+#photos{position:absolute;top:88px;right:22px;height:38px;padding:0 15px;border-radius:19px;background:var(--ink);color:var(--cream);font-size:16px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
+#photos:hover:enabled{background:var(--lime);color:var(--ink)}
+#photos:disabled{cursor:default}
+#drawing{position:absolute;inset:0;display:grid;place-items:center;background:var(--violet);color:var(--cream);font-size:min(26vw,40vh)}
+@media (max-aspect-ratio:5/4){#player{background:var(--ink)}#story{top:84px;height:calc(100% - 84px)}#years{right:50%;transform:translateX(50%)}#photos{top:38px;background:rgba(255,243,224,.16)}}
+
+/* the next screen's colour grows out of the button */
+#wipe{position:fixed;left:0;top:0;width:100px;height:100px;margin:-50px;border-radius:50%;pointer-events:none;visibility:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

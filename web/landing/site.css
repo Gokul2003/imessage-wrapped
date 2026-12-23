@@ -143,13 +143,13 @@ kbd{min-width:1.75em;height:1.75em;padding:0 .4em;border-radius:.42em;display:in
 .catch::after{content:"";position:absolute;left:calc(100% - .5px);bottom:0;width:var(--t);height:var(--t);background:radial-gradient(circle at 100% 0,transparent calc(var(--t) - .5px),var(--cream) var(--t))}
 .target .receipt{font-size:clamp(15px,1.35cqw,21px);font-weight:800}
 .scene{position:absolute;inset:0;container-type:size;font-weight:800;letter-spacing:-.03em}
-.term{position:absolute;inset:11cqh 9cqw;border-radius:4cqw;background:var(--ink);color:var(--cream);overflow:hidden;display:flex;flex-direction:column}
-.term p{display:flex;gap:1.4cqw;padding:3.4cqw 3.6cqw 0}
-.term p i{width:2.3cqw;height:2.3cqw;border-radius:50%;background:var(--cream);opacity:.45}
-.term code{flex:1;padding:4cqw 5cqw;font:700 4.3cqw/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.02em;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
-.term code::before{content:"~ % ";color:var(--lime)}
-.term code::after{content:"";display:inline-block;width:.6em;height:1.1em;margin-left:.25em;vertical-align:-.2em;background:var(--lime);animation:f-caret 1.1s steps(1) infinite}
-@keyframes f-caret{50%{opacity:0}}
+/* the app in your Downloads: a double click, and it wakes up */
+.app{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5cqh;padding-bottom:2cqh}
+.tile{width:50cqh;height:50cqh;animation:a-tile 4.5s infinite}
+.app b{font-size:9cqw;font-weight:900;letter-spacing:-.05em;line-height:1}
+.point{position:absolute;left:56cqw;top:45cqh;width:15cqw;height:15cqw;fill:var(--ink);stroke:var(--cream);stroke-width:1.5;stroke-linejoin:round;animation:a-point 4.5s infinite}
+@keyframes a-point{0%{transform:translate(24cqw,34cqh);opacity:0}8%{opacity:1}30%,35%{transform:none}38%{transform:scale(.84)}41%{transform:none}44%{transform:scale(.84)}47%,86%{transform:none;opacity:1}94%,100%{transform:none;opacity:0}}
+@keyframes a-tile{0%,36%{transform:none}39%{transform:scale(.95)}42%{transform:none}45%{transform:scale(.95)}52%{transform:scale(1.12) rotate(-4deg)}60%{transform:scale(1.02) rotate(2deg)}66%,100%{transform:none}}
 .win{position:absolute;left:8cqw;top:13cqh;width:43cqw;height:72cqh;border-radius:4cqw;background:var(--ink);color:var(--cream);overflow:hidden}
 .win p{display:flex;gap:1.4cqw;padding:3cqw}
 .win p i{width:2.3cqw;height:2.3cqw;border-radius:50%;background:var(--cream);opacity:.45}
@@ -251,7 +251,7 @@ kbd{min-width:1.75em;height:1.75em;padding:0 .4em;border-radius:.42em;display:in
 
 /* panes come in */
 .rise>*{animation:rise .5s var(--out) both}
-.rise>*:nth-child(2){animation-delay:.07s}.rise>*:nth-child(3){animation-delay:.14s}.rise>*:nth-child(4){animation-delay:.21s}
+.rise>*:nth-child(2){animation-delay:.07s}.rise>*:nth-child(3){animation-delay:.14s}.rise>*:nth-child(n+4){animation-delay:.21s}
 @keyframes rise{from{opacity:0;transform:translateY(28px)}}
 .pop{animation:pop .45s var(--spring) both}
 @keyframes pop{from{transform:scale(0)}}

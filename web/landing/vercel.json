@@ -27,6 +27,11 @@
   ],
   "redirects": [
     {
+      "source": "/Year-in-Yap.zip",
+      "destination": "https://github.com/Gokul2003/imessage-wrapped/releases/latest/download/Year-in-Yap.zip",
+      "permanent": false
+    },
+    {
       "source": "/:path*",
       "has": [
         {

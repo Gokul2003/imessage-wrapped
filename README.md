@@ -11,7 +11,10 @@ packages and a word list during the first run.
 
 ## Quick start
 
-You need a Mac with macOS 12 or newer and your messages in the Messages app. In Terminal:
+**The easy way:** get the Mac app at [yearinyap.vercel.app](https://yearinyap.vercel.app). It shows the story, without
+Terminal, on macOS 13 or newer. Its code is in [mac/](mac/README.md).
+
+**In Terminal** you also get the long report. You need a Mac with macOS 12 or newer and your messages in the Messages app:
 
 ```bash
 git clone https://github.com/Gokul2003/imessage-wrapped.git

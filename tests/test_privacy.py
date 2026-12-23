@@ -22,7 +22,7 @@ def tracked_files():
             return [ROOT / n for n in p.stdout.decode("utf-8").split("\0") if n and (ROOT / n).is_file()]
     except OSError:
         pass
-    skip = {"venv", ".venv", "output", "__pycache__", ".git", ".pytest_cache"}
+    skip = {"venv", ".venv", "output", "__pycache__", ".git", ".pytest_cache", "build", "build-test", "cache"}
     return [f for f in ROOT.rglob("*") if f.is_file() and not skip & set(f.relative_to(ROOT).parts)]
 
 
@@ -185,16 +185,19 @@ def test_the_messages_database_is_never_changed(tmp_path):
     assert [p.name for p in paths["db"].parent.iterdir()] == ["chat.db"]
 
 
+def plain_connects(text):
+    """The lines where sqlite3.connect gets a plain path, which could write, instead of a read-only address."""
+    return [node.lineno for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "connect" and getattr(node.func.value, "id", "") == "sqlite3" and not any(k.arg == "uri" for k in node.keywords)]
+
+
 def test_databases_are_only_opened_read_only():
-    """Every sqlite3.connect in the product goes through a read-only address."""
+    """Every sqlite3.connect in the product goes through a read-only address. (The tests write their invented Macs.)"""
     for name, text in texts():
-        if not name.endswith(".py") or name.startswith("tests/"):
+        if not name.endswith(".py") or name.startswith(("tests/", "mac/test/")):
             continue
         try:
-            tree = ast.parse(text)
+            found = plain_connects(text)
         except SyntaxError:                     # too new for this Python: test_compatibility reports that
             continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "connect" \
-                    and getattr(node.func.value, "id", "") == "sqlite3":
-                assert any(k.arg == "uri" for k in node.keywords), "%s:%d" % (name, node.lineno)
+        assert not found, "%s: line %s" % (name, found)

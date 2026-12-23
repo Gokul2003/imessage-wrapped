@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- 'self' is wrapped://app, the files inside this app. The hashes are the story's own scripts: build.sh fills them in. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' {{STORY_SCRIPTS}}; worker-src blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; form-action 'none'; base-uri 'none'">
+<title>Year in Yap</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-screen="home">
+
+<main class="screen" id="home">
+  <p class="mark"><svg viewBox="0 0 200 170" aria-hidden="true"><path d="M50 0h100a50 50 0 0 1 50 50v45a50 50 0 0 1-50 50H72c-13 15-32 23-58 25 12-10 17-20 15-31A50 50 0 0 1 0 95V50A50 50 0 0 1 50 0z"/></svg>Year in Yap</p>
+  <h1 class="words" aria-label="Your texts kept count."><span class="w" aria-hidden="true"><span class="b">Your</span></span><span class="w" aria-hidden="true"><span class="b">texts</span></span><span class="w" aria-hidden="true"><span class="b tail">kept</span></span><span class="w" aria-hidden="true"><span class="b">count.<i class="tap">!!</i></span></span></h1>
+  <div class="foot">
+    <div>
+      <p class="sub" id="homenote">A year of iMessage, as a story you tap through.</p>
+      <p class="fine">Not made by, or connected to, Apple or Spotify.</p>
+    </div>
+    <div class="reply">
+      <button type="button" class="send" id="go">Dive in</button>
+      <p class="receipt">Your Mac will ask first. Nothing leaves it.</p>
+    </div>
+  </div>
+</main>
+
+<section class="screen two" id="work" hidden aria-label="Making your story">
+  <div>
+    <h2 tabindex="-1" id="now"></h2>
+    <p class="count" id="count"></p>
+    <p class="lead" id="note"></p>
+  </div>
+  <ol class="thread" id="thread"></ol>
+</section>
+
+<section class="screen" id="oops" hidden aria-label="Something is in the way">
+  <h2 class="words" tabindex="-1" id="title"></h2>
+  <div class="foot">
+    <div><p class="sub" id="text"></p><ol class="how" id="how"></ol></div>
+    <div class="reply"><button type="button" class="send" id="fix"></button><p class="receipt" id="hint"></p></div>
+  </div>
+</section>
+
+<section id="player" hidden aria-label="Your story">
+  <iframe id="story" title="Your story" sandbox="allow-scripts"></iframe>
+  <div id="years" role="group" aria-label="Which year"></div>
+  <button type="button" id="photos" hidden></button>
+  <div id="drawing" hidden><span class="dots"><i></i><i></i><i></i></span></div>
+</section>
+
+<div id="wipe" aria-hidden="true"></div>
+<p id="live" class="sr" role="status" aria-live="polite"></p>
+<script src="app.js"></script>
+</body>
+</html>

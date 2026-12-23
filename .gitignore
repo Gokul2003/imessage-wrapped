@@ -22,6 +22,11 @@ __pycache__/
 # Launcher
 .wrapped-setup.*
 
+# The Mac app: builds and downloads
+mac/build/
+mac/build-test/
+mac/engine/cache/
+
 # Editors and macOS
 .idea/
 .vscode/

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>Year in Yap</string>
+	<key>CFBundleDisplayName</key><string>Year in Yap</string>
+	<key>CFBundleIdentifier</key><string>io.github.gokul2003.year-in-yap</string>
+	<key>CFBundleExecutable</key><string>Year in Yap</string>
+	<key>CFBundleIconFile</key><string>icon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSContactsUsageDescription</key><string>So that your story can show names and faces instead of phone numbers. They stay on this Mac.</string>
+	<key>NSHumanReadableCopyright</key><string>Not made by, or connected to, Apple or Spotify.</string>
+</dict>
+</plist>

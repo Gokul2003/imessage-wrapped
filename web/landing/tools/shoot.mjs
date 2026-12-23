@@ -3,8 +3,14 @@ import { spawn } from 'node:child_process'; import fs from 'node:fs'; import os 
 const here = path.dirname(new URL(import.meta.url).pathname), site = path.resolve(here, '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
 export const requests = [];
+/* The app is not part of the site: vercel.json sends its address on to GitHub. A second server plays GitHub, with a small file. */
+const APP = 'Year-in-Yap.zip', sentOn = JSON.parse(fs.readFileSync(path.join(site, 'vercel.json'))).redirects.some(r => r.source === '/' + APP && /^https:\/\/github\.com\/.+\/releases\/latest\/download\/Year-in-Yap\.zip$/.test(r.destination));
+const github = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename=' + APP }); r.end('PK stand-in for the app'); });
+await new Promise(ok => github.listen(0, '127.0.0.1', ok));
+export const elsewhere = `http://127.0.0.1:${github.address().port}/${APP}`;
 const server = http.createServer((q, r) => {
   const p = decodeURIComponent(q.url.split('?')[0]); requests.push(q.method + ' ' + p);
+  if (sentOn && p === '/imessage-wrapped/' + APP) { r.writeHead(307, { location: elsewhere }); return r.end(); }
   if (!p.startsWith('/imessage-wrapped/')) { r.writeHead(404); return r.end(); }           // the path GitHub Pages serves it under
   const f = path.join(site, p.slice('/imessage-wrapped/'.length) || 'index.html');
   if (!f.startsWith(site) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
@@ -14,7 +20,7 @@ await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${server.address().port}/imessage-wrapped/`;
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-chrome-'));
 const ch = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + prof, '--no-first-run', '--hide-scrollbars', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-const quit = async c => { try { await send('Browser.close'); } catch {} server.close(); await sleep(300); ch.kill(); try { fs.rmSync(prof, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); } catch {} process.exit(c); };
+const quit = async c => { try { await send('Browser.close'); } catch {} server.close(); github.close(); await sleep(300); ch.kill(); try { fs.rmSync(prof, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); } catch {} process.exit(c); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 setTimeout(() => { console.error('TIMEOUT'); ch.kill('SIGKILL'); process.exit(2); }, 240000);
 const wsurl = await new Promise(r => { let b = ''; ch.stderr.on('data', d => { b += d; const m = b.match(/ws:\/\/\S+/); if (m) r(m[0]); }); });
@@ -52,4 +58,4 @@ async function page(w, h, { mobile = w < 600, ua, platform, touch = mobile, redu
   return p;
 }
 const run = (await import(path.resolve(process.argv[2]))).default;
-try { await run({ page, sleep, base, site, requests, errors, send, hooks, args: process.argv.slice(3) }); console.log(errors.length ? 'ERRORS\n' + [...new Set(errors)].join('\n') : 'no console errors'); await quit(0); } catch (e) { console.error(e); console.log([...new Set(errors)].join('\n')); await quit(1); }
+try { await run({ page, sleep, base, site, requests, errors, send, hooks, elsewhere, args: process.argv.slice(3) }); console.log(errors.length ? 'ERRORS\n' + [...new Set(errors)].join('\n') : 'no console errors'); await quit(0); } catch (e) { console.error(e); console.log([...new Set(errors)].join('\n')); await quit(1); }

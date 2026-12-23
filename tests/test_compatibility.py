@@ -90,7 +90,7 @@ def test_every_import_is_a_listed_requirement():
         listed |= {re.split(r"[<>=!~;\[ ]", line.strip())[0].lower() for line in f.read_text(encoding="utf-8").splitlines()
                    if line.strip() and not line.startswith(("#", "-"))}
     own = {f.stem for f in ROOT.glob("*.py")} | {d.name for d in ROOT.iterdir() if d.is_dir()} | {
-        f.stem for folder in ("tests", "web") for f in (ROOT / folder).rglob("*.py")}
+        f.stem for folder in ("tests", "web", "mac") for f in (ROOT / folder).rglob("*.py")}
     standard = getattr(sys, "stdlib_module_names", None)
     if standard is None:
         pytest.skip("needs Python 3.10 to know the standard library")

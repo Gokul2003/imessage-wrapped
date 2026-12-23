@@ -41,26 +41,33 @@
   </div>
 </main>
 
-<!-- 2. Make yours -->
+<!-- 2. Make yours: on a Mac, how to open the app that is on its way -->
 <section id="make" class="screen" hidden aria-label="Make yours">
   <header class="bar">
     <button type="button" class="pill" id="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.500 5.500 8 12l6.500 6.500"/></svg>Back</button>
     <div class="segs" aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i></div>
   </header>
 
-  <div class="pane two" data-pane="drop" hidden>
+  <div class="pane two" data-pane="get" hidden>
     <div class="say">
-      <h2 tabindex="-1">One line in&nbsp;Terminal.</h2>
+      <h2 tabindex="-1" id="get-title">Get the&nbsp;app.</h2>
+      <p class="acts" id="get-first"><a class="btn" href="Year-in-Yap.zip" download>Download for Mac</a></p>
       <ol class="how">
-        <li><span>Press</span> <span class="keys"><kbd aria-label="Command">⌘</kbd><kbd>space</kbd></span> <span>and open <strong>Terminal</strong></span></li>
-        <li><span>Paste</span> <button type="button" class="copy" data-copy="cd ~ &amp;&amp; { [ -d imessage-wrapped ] || git clone https://github.com/Gokul2003/imessage-wrapped.git; } &amp;&amp; cd imessage-wrapped &amp;&amp; git pull -q &amp;&amp; ./wrapped"><code>this line</code><b>Copy</b></button> <span>and press Return</span></li>
-        <li><span>It will ask for <strong>Full Disk Access</strong>. Follow its steps, quit Terminal, open it and paste again</span></li>
+        <li class="unzipped"><span>Open your Downloads and double-click <strong>Year in Yap</strong></span></li>
+        <li class="zipped"><span>In your Downloads, double-click <strong>Year-in-Yap.zip</strong>, then <strong>Year in Yap</strong></span></li>
+        <li><span>Your Mac asks if you’re sure. Click <strong>Open</strong></span></li>
+        <li><span>Click <strong>Dive in</strong>, and <strong>Allow</strong> when it asks</span></li>
       </ol>
-      <p class="alt">The first run takes a few minutes. If your Mac offers to install developer tools, say yes, then paste again.</p>
+      <p class="alt" id="get-again" hidden>Nothing there? Say yes if your browser asks, or <a class="link" href="Year-in-Yap.zip" download>download it again</a>.</p>
+      <p class="alt">Want to see one first? <a class="link" href="demo.html" data-demo>Play the demo</a></p>
     </div>
     <div class="target">
       <div class="catch">
-        <div class="scene"><div class="term"><p aria-hidden="true"><i></i><i></i><i></i></p><code>cd ~ &amp;&amp; { [ -d imessage-wrapped ] || git clone https://github.com/Gokul2003/imessage-wrapped.git; } &amp;&amp; cd imessage-wrapped &amp;&amp; git pull -q &amp;&amp; ./wrapped</code></div></div>
+        <div class="scene app" aria-hidden="true">
+          <svg class="tile" viewBox="0 0 64 64"><rect width="64" height="64" rx="14.400" fill="#FF5A3C"/><path d="M21 14h22a10 10 0 0 1 10 10v10a10 10 0 0 1-10 10H27c-3 4-8 6-14 6 3-2 4-5 4-7a10 10 0 0 1-6-9V24a10 10 0 0 1 10-10z" fill="#FFF3E0"/><g fill="#0E0E10"><circle cx="22" cy="29" r="3.600"/><circle cx="32" cy="29" r="3.600"/><circle cx="42" cy="29" r="3.600"/></g></svg>
+          <b>Year in Yap</b>
+          <svg class="point" viewBox="0 0 24 24"><path d="M5 2v17.500l4.300-4 2.900 6.500 3.200-1.400-2.900-6.400h6.100z"/></svg>
+        </div>
       </div>
       <p class="receipt">Runs on your Mac. Nothing is uploaded.</p>
     </div>
@@ -122,9 +129,9 @@
   <details class="fine">
     <summary>What it reads</summary>
     <div>
-      <p>The line downloads the program from GitHub and runs it on your Mac. It reads your message history and your contacts, changes neither, and saves your story as a page in its own folder. Full Disk Access is what macOS calls that permission. You can turn it off again afterwards.</p>
-      <p>No account, and your texts never leave your Mac. This site has no cookies and no tracking. Vercel hosts it and, like any host, can see that it was visited.</p>
-      <p><span id="offline"></span>The code is <a href="https://github.com/Gokul2003/imessage-wrapped" rel="noopener">open for anyone to check</a>. Not made by, or connected to, Apple or Spotify.</p>
+      <p>Your message history, the pictures of your group chats and your contacts, once you have clicked Allow. The app changes none of them, and it never connects to the internet. It needs macOS 13 or newer.</p>
+      <p>No account, and your texts never leave your Mac. This site has no cookies and no tracking. Vercel hosts it and GitHub hosts the app. Like any host, they can see that somebody came by.</p>
+      <p><span id="offline"></span>The code is <a href="https://github.com/Gokul2003/imessage-wrapped" rel="noopener">open for anyone to check</a>, and it also runs from Terminal if you would rather not have an app. Not made by, or connected to, Apple or Spotify.</p>
     </div>
   </details>
   <input type="file" id="pick" multiple hidden>
