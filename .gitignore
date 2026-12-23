@@ -19,6 +19,14 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
+# iPhone app
+ios/build/
+ios/.build/
+ios/.swiftpm/
+ios/Config/Local.xcconfig
+xcuserdata/
+*.xcresult
+
 # Launcher
 .wrapped-setup.*
 
