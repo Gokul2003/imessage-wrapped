@@ -102,6 +102,11 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
         }
     }
 
+    static let texts = Card.Words(title: ["Can we count", "your texts?"], text: "This opens one folder: Messages.\nIt is only read, and nothing leaves this Mac.", click: "Just click Allow",
+                                  panel: "Your Messages folder is already chosen. Just click Allow.\nIt is only read, and nothing leaves this Mac.")
+    static let groupPhotos = Card.Words(title: ["Group photos", "as well?"], text: "They are in one more folder: Attachments.\nOnly the pictures of your group chats are read.", click: "Just click Allow",
+                                        panel: "The group photos are in this folder. It is already chosen, so just click Allow.\nOnly the pictures of your group chats are read, and nothing leaves this Mac.")
+
     private func same(_ a: URL, _ b: URL) -> Bool { a.resolvingSymlinksInPath().standardizedFileURL.path == b.resolvingSymlinksInPath().standardizedFileURL.path }
 
     /// First simply try: an earlier Allow may still hold, and macOS 27.3 can ask by itself. Then the panel. How long macOS took to
@@ -112,7 +117,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
         if anew { folder = own }
         var answer = await snapshot(folder)
         if case .refused = answer {
-            guard let chosen = await outside.choose(own, "Your Messages folder is already chosen. Just click Allow.\nIt is only read, and nothing leaves this Mac.") else { return ["state": "cancelled"] }
+            guard let chosen = await outside.choose(own, Self.texts) else { return ["state": "cancelled"] }
             guard same(chosen, own) || chosen.lastPathComponent == "Messages" else { return ["state": "wrong"] }
             answer = await snapshot(chosen)
             // Another folder of that name is fine if a history is in it, a copy on another disk for example
@@ -150,7 +155,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
     /// Only when the person asks for it: the story is already there without these pictures.
     private func photos(_ paths: [String]) async -> String {
         let attachments = folder.appendingPathComponent("Attachments", isDirectory: true)
-        guard let chosen = await outside.choose(attachments, "The group photos are in this folder. It is already chosen, so just click Allow.\nOnly the pictures of your group chats are read, and nothing leaves this Mac.") else { return "cancelled" }
+        guard let chosen = await outside.choose(attachments, Self.groupPhotos) else { return "cancelled" }
         let now = await pictures(paths)
         if !now.open.isEmpty { return "ok" }
         return now.closed.isEmpty ? "missing" : same(chosen, attachments) ? "refused" : "wrong"

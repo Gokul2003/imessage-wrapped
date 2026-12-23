@@ -81,7 +81,7 @@ async function start(from) {
     working(0, 'Your Mac is asking.', 'Contacts are for the names. If you say no, people show up as “Unsaved”.');
     await show('work', from);
     names ??= await mac('contacts');
-    $('note').textContent = 'Next is your Messages folder. It is already chosen, so just click Allow.';
+    $('note').textContent = 'Next are your messages. Just click Allow.';     // seen when macOS asks by itself. Otherwise Card.swift does
     await tell(await mac('messages', {anew: true}));
   } catch (e) { await explain('broken', null, e); }
   finally { busy = false; }
@@ -204,7 +204,7 @@ function reason(why, os) {
           'Click Turn On Full Disk Access, type your password, click Modify Settings', 'Quit Year in Yap and open it again']]
       : [['Your Mac wants', 'it by hand.'], 'macOS did not accept that click for Messages. In the list that opens:', settings('This window carries on by itself.'),
         ['Switch on Year in Yap', 'Not in the list? Add it with the + button', 'If it asks to quit and reopen, say yes']],
-    wrong: [['Not that', 'folder.'], 'It has to be the Messages folder of this Mac. It is already chosen when the window opens, so just click Allow.', again],
+    wrong: [['Not that', 'folder.'], 'It has to be the Messages folder of this Mac. It is already chosen when we ask, so just click Allow.', again],
     missing: [['Nothing', 'in there.'], 'This Mac has no saved messages. Open Messages, sign in, turn on Messages in iCloud, and come back once your texts show up.', again],
     nobody: [['Nobody', 'in there yet.'], 'This Mac has messages, but no conversations with people, only things like codes and notifications. Text somebody and come back.', again],
     changing: [['Messages', 'was typing.'], 'The Messages app kept saving while this was reading. Quit Messages, then try again.', again],

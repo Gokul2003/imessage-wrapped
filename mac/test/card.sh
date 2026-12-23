@@ -1,0 +1,14 @@
+#!/bin/sh
+# The card over the open panel (Sources/Card.swift), with a real panel on an invented folder. Worth a run on every new macOS.
+#
+#   sh test/card.sh          a few seconds, behind all other windows: where do clicks land?
+#   sh test/card.sh live     comes to the front and moves the pointer and types by itself, for about 40 seconds. Hands off meanwhile.
+#
+# SHOTS=/some/folder also takes pictures. The terminal needs Accessibility for "live", and Screen Recording for the pictures.
+set -eu
+cd "$(dirname "$0")/.."
+T=$(mktemp -d "${TMPDIR:-/tmp}/card.XXXXXX"); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/Library/Messages/Attachments" "$T/Library/Messages/StickerCache" "$T/Library/Messages/Sync"
+echo invented >"$T/Library/Messages/chat.db"
+swiftc -swift-version 5 -parse-as-library -module-name tryout -target "$(uname -m)-apple-macos14.0" -o "$T/tryout" $(ls Sources/*.swift | grep -v main.swift) test/CardTest.swift
+"$T/tryout" "$T/Library/Messages" "$@"

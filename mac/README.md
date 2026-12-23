@@ -44,6 +44,7 @@ refuses to make a zip if a trace of it is in the real app.
 | You see | It means |
 |---|---|
 | The story plays after Allow | One click is enough on this macOS. This is the usual result. |
+| The question goes away and a window with files is left | You clicked **See the folder**, or pressed a key that picks another folder, or this macOS did not take the click under the card. That window is the real one: click **Allow** there. |
 | The story plays without a question | The app could already read the folder: an earlier Allow still holds, or it has Full Disk Access. |
 | **+ Add group photos** beside the story | The story is complete without them. macOS did not open Attachments. The button asks for that folder; Cancel means no thanks. |
 | "macOS kept them closed" on that button | macOS did not accept that click either. Full Disk Access would open it. |
@@ -70,6 +71,8 @@ Everything else is tested automatically, apart from these. They need a person, b
 another Mac:
 
 - **The second click, for group photos.** Whether macOS accepts it is not known.
+- **The card over the folder window** (`Sources/Card.swift`) was tried on macOS 27.0.1 only. On another version it may sit a little
+  off, or macOS may not take the click under it. Then it goes away by itself after a moment. `sh test/card.sh live` tells.
 - **macOS 27.3 and later.** The Full Disk Access steps on the "by hand" screen come from Apple's description. On those the
   Open Settings button can only open Privacy & Security, not the exact list, because Apple removed that link.
 - **macOS 13.0** is the oldest version, and the story needs a WebKit from about 2023. Not tried, we have no older Mac.
@@ -90,11 +93,16 @@ sh test/selftest.sh                     every situation that needs no person, wi
 sh test/selftest.sh "" quick            the same without that history, about 6 minutes
 PART=2/5 sh test/selftest.sh "" quick   only the second of five parts. They can run at the same time: about a minute.
 SHOTS=/some/folder sh test/selftest.sh "" quick      also draws every screen, large and small
+sh test/card.sh                         the question for the folder, over a real folder window with an invented folder
+sh test/card.sh live                    the same with real clicks and keys, about 40 seconds. Hands off meanwhile.
 NATIVE=../venv/bin/python sh test/selftest.sh        also compares every number with the Terminal version
 ```
 
 - `Sources/Outside.swift` holds everything that asks a person or touches the Mac: the window, the panels, Contacts, Settings.
-  The self test puts an invented Mac in its place, so no dialog ever opens in a test.
+  The self test puts an invented Mac in its place, so no dialog ever opens in it.
+- **The question for the folder.** macOS opens Messages only for a click in its own folder window, and that looks like Finder.
+  `Sources/Card.swift` lays a card with one plain question over it and leaves its real Allow and Cancel free. The app cannot
+  press them. The card has to say truly what the click does, and it goes as soon as another folder is chosen under it.
 - `web/` is the app's pages, `Sources/` the Swift shell, `engine/` runs the Python code in the page (Pyodide).
 - **The changes.** `engine/app.patch` is what the app changes in the code of this repository: contacts arrive as address
   cards, pictures are made by the page instead of `sips`, and nothing is loaded that the story does not use. `build.sh` puts it

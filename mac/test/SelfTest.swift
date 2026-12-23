@@ -1,5 +1,6 @@
 import AppKit
 import Contacts
+import SwiftUI
 import WebKit
 
 /// Year\ in\ Yap --self-test HOME --now ISO --zone NAME [--cards FILE.vcf] [--out DIR] [--try NAME] [--leak "PORT PORT"] [--screens]
@@ -43,7 +44,7 @@ final class SelfTest: Outside, WKScriptMessageHandler {
     override func pageDied() { if situation != "died" { fail("the web process ended") } }
 
     /// The panel. With no answer prepared the person clicks Allow and macOS does not accept it.
-    override func choose(_ folder: URL, _ message: String) async -> URL? { asked.append(folder); return answers.isEmpty ? folder : answers.removeFirst()(folder) }
+    override func choose(_ folder: URL, _ words: Card.Words) async -> URL? { asked.append(folder); return answers.isEmpty ? folder : answers.removeFirst()(folder) }
     override func save(_ name: String, _ data: Data) async -> Bool { picture = data; write(name, data); return true }
 
     /// What Contacts would answer: real CNContact objects, written out by the same code as in the app.
@@ -102,6 +103,7 @@ final class SelfTest: Outside, WKScriptMessageHandler {
 
         let real = Self.realWindow(for: NSView(frame: NSRect(x: 0, y: 0, width: 1180, height: 800))), room = NSScreen.main?.visibleFrame ?? .infinite
         check("the real window (built, not shown) fits on the screen: \(Int(real.frame.width))x\(Int(real.frame.height)), \"\(real.title)\"", room.contains(real.frame) && real.canBecomeKey && Self.menu().items.count == 2)
+        for (name, words) in [("messages", Bridge.texts), ("group-photos", Bridge.groupPhotos)] { await card(name, words) }
         let expected = try JSONSerialization.jsonObject(with: Data(contentsOf: home.appendingPathComponent("expected.json"))) as! [String: [String: Any]]
         try await shows("this year", expected)
         check("the story started in a frame that was still hidden, \(starts.first?.high ?? -1) high, and did not take it for a small window", starts.first?.high == 0 && starts.first?.small == false)
@@ -250,8 +252,26 @@ final class SelfTest: Outside, WKScriptMessageHandler {
         web.window?.setFrameOrigin(NSPoint(x: screen.minX + 3 - CGFloat(width), y: screen.minY + 3 - CGFloat(height)))
     }
 
+    /// The card that lies over the panel, without the panel: test/card.sh tries the two together
+    private func card(_ name: String, _ words: Card.Words) async {
+        let view = NSHostingView(rootView: Question(words: words)), needs = view.fittingSize
+        let has = NSSize(width: Card.size.width, height: Card.size.height - Card.buttons.height)
+        check("the question for \(name) fits on its card: \(Int(needs.width))x\(Int(needs.height)) of \(Int(has.width))x\(Int(has.height))", needs.width <= has.width && needs.height <= has.height)
+        guard screens else { return }
+        let paper = NSWindow(contentRect: NSRect(origin: NSPoint(x: 3 - has.width, y: 3 - has.height), size: has), styleMask: .borderless, backing: .buffered, defer: false)
+        paper.isReleasedWhenClosed = false
+        paper.alphaValue = 0.01
+        paper.ignoresMouseEvents = true
+        view.sizingOptions = []
+        paper.contentView = view
+        paper.orderFrontRegardless()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)   // its words arrive with a bounce
+        if let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: picture); write("card-\(name).png", picture.representation(using: .png, properties: [:]) ?? Data()) }
+        paper.orderOut(nil)
+    }
+
     private func drawScreens() async throws {
-        let ask = "(working(0, 'Your Mac is asking.', 'Next is your Messages folder. It is already chosen, so just click Allow.'), show('work'))"
+        let ask = "(working(0, 'Your Mac is asking.', 'Next are your messages. Just click Allow.'), show('work'))"
         let draw = "(working(2, 'Drawing your story.', 'Everything happens on this Mac.', messages(182345)), show('work'))"
         let offer = "(app.stories[app.year].closed = ['x'], noThanks = false, offerPhotos(), show('player'))"
         // 27.3: the same screen as people with that macOS get it. "limit-first": before anything was counted.

@@ -72,8 +72,8 @@ class Outside: NSObject {
 
     func contacts() async -> Data? { await People.cards() }
 
-    /// The one click. The panel opens inside the folder with nothing else picked, so its button means this folder.
-    func choose(_ folder: URL, _ message: String) async -> URL? {
+    /// The one click. The panel opens inside the folder with nothing else picked, so its button means this folder. See Card.
+    func choose(_ folder: URL, _ words: Card.Words) async -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -82,11 +82,9 @@ class Outside: NSObject {
         panel.showsHiddenFiles = true
         panel.directoryURL = folder
         panel.title = folder.lastPathComponent
-        panel.message = message
         panel.prompt = "Allow"
         NSApp.activate(ignoringOtherApps: true)
-        let answer = window == nil ? await panel.begin() : await panel.beginSheetModal(for: window!)
-        return answer == .OK ? panel.url : nil
+        return await Card(panel, for: folder, words, over: window!).ask()
     }
 
     func save(_ name: String, _ data: Data) async -> Bool {
