@@ -62,24 +62,6 @@ struct ConnectView: View {
 
 // MARK: Screens
 
-/// The frame they share: something big at the top, something to do or to know at the bottom.
-private struct Step<Top: View, Bottom: View>: View {
-    @ViewBuilder let top: (CardSpace) -> Top
-    @ViewBuilder let bottom: (CardSpace) -> Bottom
-
-    var body: some View {
-        Screen(paper: Palette.cobalt, ink: Palette.cream) { Content(top: top, bottom: bottom) }
-    }
-
-    private struct Content: View {
-        let top: (CardSpace) -> Top
-        let bottom: (CardSpace) -> Bottom
-        @Environment(\.space) private var space
-
-        var body: some View { TopAndBottom { top(space) } bottom: { bottom(space) } }
-    }
-}
-
 private struct Looking: View {
     let isSlow: Bool
     let setup: () -> Void
@@ -191,7 +173,8 @@ private struct Number: View {
     }
 }
 
-private struct Arrived: View {
+/// The story is there.
+struct Arrived: View {
     var body: some View {
         Screen(paper: Palette.cobalt, ink: Palette.cream) { Content() }
     }

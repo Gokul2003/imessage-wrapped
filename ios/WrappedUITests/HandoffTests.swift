@@ -10,7 +10,7 @@ final class HandoffTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-screen", "welcome"]
         app.launch()
-        app.buttons["Get my Wrapped"].tap()
+        app.buttons["Got a Mac? That’s faster"].tap()
         let number = app.descendants(matching: .any)["number"]
         XCTAssertTrue(number.waitForExistence(timeout: 30))
         try XCTUnwrap(number.value as? String).write(toFile: file, atomically: true, encoding: .utf8)
@@ -24,8 +24,8 @@ final class HandoffTests: XCTestCase {
         app.buttons["Menu"].tap()
         app.buttons["Delete from this iPhone"].firstMatch.tap()
         app.buttons["Delete"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Get my Wrapped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Make my Wrapped"].waitForExistence(timeout: 5))
         app.launch()
-        XCTAssertTrue(app.buttons["Get my Wrapped"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Make my Wrapped"].waitForExistence(timeout: 10))
     }
 }

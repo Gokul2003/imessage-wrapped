@@ -24,6 +24,8 @@ ios/build/
 ios/.build/
 ios/.swiftpm/
 ios/Config/Local.xcconfig
+# Signed with somebody's Apple Account, for their own build
+*.shortcut
 xcuserdata/
 *.xcresult
 

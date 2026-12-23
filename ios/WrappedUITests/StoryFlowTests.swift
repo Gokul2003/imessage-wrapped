@@ -25,7 +25,7 @@ final class StoryFlowTests: XCTestCase {
         app.buttons["See an example first"].tap()
         expect("intro", within: 10)
         app.buttons["Close the example"].tap()
-        XCTAssertTrue(app.buttons["Get my Wrapped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Make my Wrapped"].waitForExistence(timeout: 5))
     }
 
     func testTapsAndSwipesGoBothWays() {
@@ -93,7 +93,24 @@ final class StoryFlowTests: XCTestCase {
             XCTAssertTrue(app.buttons[button].isHittable && app.buttons["Back"].isHittable, step)
         }
         app.buttons["Back"].tap()
-        XCTAssertTrue(app.buttons["Get my Wrapped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Make my Wrapped"].waitForExistence(timeout: 5))
+    }
+
+    func testTheScreensOfTheIPhoneAlone() {
+        for (step, buttons) in [("add", ["Open it", "I have it already"]), ("allow", ["Start", "Add the shortcut again"]), ("asking", []),
+                                ("reading", ["Tell me when it’s ready"]), ("early", ["Play it so far", "Tell me when it’s ready"]),
+                                ("stopped", ["Go on", "Add the shortcut again"]), ("quiet", ["Start again", "Add the shortcut again"]),
+                                ("old", ["Add the shortcut"]), ("missing", ["Add the shortcut", "Try again"]), ("full", ["Go on"]), ("nothing", ["Try again"])] {
+            open("-screen", "reading", "-step", step)
+            for button in ["Back"] + buttons {
+                XCTAssertTrue(app.buttons[button].waitForExistence(timeout: 10) && app.buttons[button].isHittable, "\(button) in \(step)")
+            }
+        }
+        open("-screen", "reading", "-step", "add")
+        app.buttons["I have it already"].tap()
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 5))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(app.buttons["Make my Wrapped"].waitForExistence(timeout: 5))
     }
 
     func testSettingUpTheMac() {
@@ -136,6 +153,7 @@ final class StoryFlowTests: XCTestCase {
     func testTheFirstScreensWorkWithTheLargestText() {
         let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL", "-still", "YES"]
         for (screen, button) in [(["-screen", "connect", "-step", "lost"], "Try again"), (["-screen", "connect", "-step", "looking"], "First time? Set up your Mac"),
+                                 (["-screen", "reading", "-step", "add"], "I have it already"), (["-screen", "reading", "-step", "early"], "Play it so far"),
                                  (["-screen", "welcome"], "See an example first")] {
             app.launchArguments = screen + largest
             app.launch()
@@ -149,6 +167,7 @@ final class StoryFlowTests: XCTestCase {
 
     /// The card stands beside the camera and the clock, closed and open, and goes on where it was when the phone is opened.
     func testAPhoneThatFolds() throws {
+        #if compiler(>=6.4.4)
         guard #available(iOS 27.0, *), let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("Only on a phone that folds") }
         defer { hinge.angle = 0 }
         hinge.angle = 0
@@ -167,14 +186,17 @@ final class StoryFlowTests: XCTestCase {
             XCTAssertTrue(close.isHittable && place.contains(close.frame), "the buttons are on the card: \(close.frame) in \(place)")
         }
         app.buttons["Close the example"].tap()
-        XCTAssertTrue(app.buttons["Get my Wrapped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Make my Wrapped"].waitForExistence(timeout: 5))
+        #else
+        throw XCTSkip("Tests can fold a phone from Xcode 27.3 on")
+        #endif
     }
 
     /// Contrast, sizes of buttons, missing labels. The cards of the story have a spoken description and are not part of this, and
     /// neither is the size of text: the big type is made to fill the width.
     func testTheFirstScreensAreAccessible() throws {
         open("-screen", "welcome", "-still", "YES")
-        XCTAssertTrue(app.buttons["Get my Wrapped"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Make my Wrapped"].waitForExistence(timeout: 10))
         try audit("welcome")
         continueAfterFailure = true
         for step in ["looking", "number", "lost"] {

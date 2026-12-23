@@ -11,6 +11,8 @@ enum Palette {
     static let violet = Color(hex: 0x6B2BFF)
     static let teal = Color(hex: 0x00C2A8)
     static let sun = Color(hex: 0xFFC21A)
+    /// The buttons of iOS, where the app shows what to tap there.
+    static let apple = Color(hex: 0x0A6CFF)
 
     /// One colour per person, the same on every card. Ink is readable on all of them.
     static let people: [Color] = [coral, teal, pink, sun, lime]

@@ -57,6 +57,24 @@ struct TopAndBottom<Top: View, Bottom: View>: View {
     }
 }
 
+/// One step on the way to the story: something big at the top, something to do or to know at the bottom.
+struct Step<Top: View, Bottom: View>: View {
+    @ViewBuilder let top: (CardSpace) -> Top
+    @ViewBuilder let bottom: (CardSpace) -> Bottom
+
+    var body: some View {
+        Screen(paper: Palette.cobalt, ink: Palette.cream) { Content(top: top, bottom: bottom) }
+    }
+
+    private struct Content: View {
+        let top: (CardSpace) -> Top
+        let bottom: (CardSpace) -> Bottom
+        @Environment(\.space) private var space
+
+        var body: some View { TopAndBottom { top(space) } bottom: { bottom(space) } }
+    }
+}
+
 /// The big round-ended button of the app.
 struct BigButton: View {
     let title: String
@@ -85,6 +103,28 @@ struct BigButton: View {
                 .scaleEffect(configuration.isPressed ? 0.96 : 1)
                 .animation(.snappy(duration: 0.18), value: configuration.isPressed)
         }
+    }
+}
+
+/// A second choice below it.
+struct SmallButton: View {
+    let title: String
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .headline) private var size = 17
+
+    init(_ title: String, action: @escaping () -> Void) {
+        (self.title, self.action) = (title, action)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: size, weight: .bold))
+                .wrapsInTheMiddle()
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

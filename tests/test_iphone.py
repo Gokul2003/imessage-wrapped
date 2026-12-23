@@ -119,7 +119,7 @@ def test_the_phone_with_the_number_gets_the_story(sending, capsys):
     sending(person)
     assert got[0]() == STORY
     said = capsys.readouterr().out
-    assert "same Wi-Fi" in said and "Get my Wrapped" in said and "Done. Your Wrapped is on your iPhone." in said
+    assert "same Wi-Fi" in said and "Got a Mac?" in said and "Done. Your Wrapped is on your iPhone." in said
 
 
 def test_a_typing_mistake_can_be_corrected(sending, capsys):

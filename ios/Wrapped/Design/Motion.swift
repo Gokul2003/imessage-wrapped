@@ -76,6 +76,22 @@ extension View {
     }
 }
 
+private struct Nudge: ViewModifier {
+    let delay: Double
+    @Environment(\.cardTime) private var time
+
+    func body(content: Content) -> some View {
+        // Twice in a row, then a pause
+        let beat = time.isFinite && time > delay ? (time - delay).truncatingRemainder(dividingBy: 2.6) : 0
+        content.scaleEffect(beat > 0 && beat < 0.9 ? 1 + 0.05 * abs(sin(beat / 0.45 * .pi)) : 1)
+    }
+}
+
+extension View {
+    /// Grows a little now and then: this is what to tap.
+    func nudges(after delay: Double = 0) -> some View { modifier(Nudge(delay: delay)) }
+}
+
 /// Hands its content a number that goes from 0 to 1, for what `enters` cannot do: a bar that grows, a line that is drawn.
 /// With `.land` it goes a little past 1 on the way.
 struct Reveal<Content: View>: View {

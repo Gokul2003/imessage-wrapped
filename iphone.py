@@ -254,7 +254,8 @@ def send(story, ask=input, announce=True, host="::"):
             sys.stdout.flush()
 
     print("\nNow your iPhone. It has to be on the same Wi-Fi as this Mac.\n"
-          "  1. Open the Wrapped app and tap Get my Wrapped. If it asks about your local network, tap Allow.\n"
+          "  1. Open the Wrapped app and tap \"Got a Mac?\", or \"Get it from a Mac\" in its menu.\n"
+          "     If it asks about your local network, tap Allow.\n"
           "  2. Type the number it shows here.\n")
     wrong = 0
     with Door(json.dumps(story, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), arrival, announce, host) as door:

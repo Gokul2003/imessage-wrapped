@@ -3,17 +3,18 @@ import SwiftUI
 /// What the app shows as long as there is no story on this phone.
 struct WelcomeView: View {
     let start: () -> Void
+    let mac: () -> Void
     let example: () -> Void
 
     var body: some View {
-        Screen(paper: Palette.cobalt, ink: Palette.cream) { Title(start: start, example: example) }
+        Screen(paper: Palette.cobalt, ink: Palette.cream) { Title(start: start, mac: mac, example: example) }
     }
 
     private struct Title: View {
         let start: () -> Void
+        let mac: () -> Void
         let example: () -> Void
         @Environment(\.space) private var space
-        @ScaledMetric(relativeTo: .headline) private var linkSize = 17
 
         var body: some View {
             let u = space.unit
@@ -31,19 +32,13 @@ struct WelcomeView: View {
                 }
             } bottom: {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Your Mac counts your messages. Your iPhone plays the story. Nothing goes to a server.")
+                    Text("Your iPhone counts your messages and plays the story. Nothing goes to a server.")
                         .words(.semibold)
-                    BigButton(title: "Get my Wrapped", paper: Palette.lime, ink: Palette.ink, action: start)
-                        .accessibilityIdentifier("start")
-                    Button(action: example) {
-                        Text("See an example first")
-                            .font(.system(size: linkSize, weight: .bold))
-                            .wrapsInTheMiddle()
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .contentShape(Rectangle())
+                    BigButton(title: "Make my Wrapped", paper: Palette.lime, ink: Palette.ink, action: start)
+                    VStack(spacing: 0) {
+                        SmallButton("See an example first", action: example)
+                        SmallButton("Got a Mac? That’s faster", action: mac)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("example")
                 }
                 .rises(9)
             }
