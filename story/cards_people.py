@@ -435,9 +435,9 @@ def card_months(S):
         room = 71 if wide else 74
         face = ''
         if _photo(S, r['name']):
-            # The picture is as tall as the block and a little wider than that, up to 34cqw
+            # The picture is as tall as the block and a little wider than that, up to 34cqw. The fewer rows, the taller each
             face = avatar(S, r['name'], 'sq')
-            room -= min(34, 19 * r['n']) + 2
+            room -= min(34, 19 * r['n'] * max(1, 12 / len(items))) + 2
         txt, size = esc(r['name']), _fs(r['name'], room, 24)
         if r['n'] >= 3 and size < 9:
             txt, size = _name(r['name'], room, 24)
@@ -447,7 +447,7 @@ def card_months(S):
             f'--c:{colours.get(r["name"], CREAM)};--fs:{size}"><span class="nm dsp" data-w="{room + 1}" style="--l:{1 + txt.count("<br>")}">{txt}</span>{note}{face}</div>')
     leaders = len({it['name'] for it in named})
     if leaders == 1:
-        sub = f'One-on-one, it was one person every {unit}.'
+        sub = f'One person every {unit}, one-on-one.'
     elif leaders == len(named):
         sub = f'One-on-one, a new #1 every {unit}.'
     else:
@@ -963,7 +963,8 @@ CSS = r'''
 /* months: a column of messages, one block per reign */
 #c-months .wr{padding:var(--top) 0 0}
 #c-months .tt{padding:0 6cqw;font-size:min(15.4cqw,8cqh)}
-#c-months .sub{padding:1cqh 6cqw 0}
+/* one line: the blocks start right below it */
+#c-months .sub{padding:1cqh 6cqw 0;white-space:nowrap;font-size:min(1em,4.45cqw)}
 #c-months .seq{position:absolute;left:0;right:0;bottom:2.2cqh;display:grid;grid-template-columns:17cqw 1fr;
   --rh:calc((100cqh - var(--top) - 2.2cqh - min(27.2cqw,14.1cqh) - max(20px,5.7cqw) - 3cqh)/var(--N));grid-auto-rows:var(--rh)}
 #c-months .wide{grid-template-columns:20cqw 1fr}
@@ -973,7 +974,9 @@ CSS = r'''
 #c-months .run .nm{font-size:min(calc(var(--fs)*1cqw),calc(var(--n)*var(--rh)*.7/var(--l)));line-height:1}
 #c-months .lg .nm{font-size:min(calc(var(--fs)*1cqw),calc(var(--n)*var(--rh)*.5/var(--l)));line-height:1.16}
 #c-months .fa{overflow:hidden}
-#c-months .run .av{position:absolute;right:0;top:0;height:100%;width:min(34cqw,calc(var(--n)*var(--rh)*1.3))}
+/* never much taller than wide: a long reign would show only a slice of the face */
+#c-months .run .av{position:absolute;right:0;top:0;height:min(100%,44cqw);width:min(34cqw,calc(var(--n)*var(--rh)*1.3))}
+#c-months .lg .av{border-bottom-left-radius:5cqw}
 #c-months small{font-size:clamp(14px,4cqw,22px);font-weight:700;line-height:1.1}
 #c-months.is-active .run{animation:pm-in .55s calc(.5s + var(--k)*.17s) var(--out) both}
 @keyframes pm-in{from{transform:translateX(92cqw)}}

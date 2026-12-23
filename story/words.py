@@ -45,8 +45,8 @@ def avatar(S, name, cls='', photo=''):
     cls = f'av {cls}'.strip()
     if photo == '':
         photo = (S.get('photos') or {}).get(name)
-    if photo:
-        return f'<span class="{esc(cls)}"><img src="{esc(photo)}" alt="{esc(name)}" draggable="false"></span>'
+    if photo:       # sync: WebKit decodes large pictures late otherwise, and the frame is empty for a moment
+        return f'<span class="{esc(cls)}"><img decoding="sync" src="{esc(photo)}" alt="{esc(name)}" draggable="false"></span>'
     letters = (S.get('initials') or {}).get(name)
     if not letters:
         from photos import initials

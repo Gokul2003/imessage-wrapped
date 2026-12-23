@@ -697,7 +697,7 @@ def test_the_long_report_survives_a_failing_photo_step(mac, monkeypatch, broken)
 
 def test_avatar():
     S = {"photos": {ANA: "data:image/jpeg;base64,AAAA"}, "initials": {ANA: "AC", BEN: "BO"}}
-    assert avatar(S, ANA, "big") == ('<span class="av big"><img src="data:image/jpeg;base64,AAAA" alt="Ana Castellan" '
+    assert avatar(S, ANA, "big") == ('<span class="av big"><img decoding="sync" src="data:image/jpeg;base64,AAAA" alt="Ana Castellan" '
                                      'draggable="false"></span>')
     ben = avatar(S, BEN)
     assert ">BO</b>" in ben and 'aria-label="Ben Okoro"' in ben and "<img" not in ben
