@@ -47,10 +47,12 @@ This project processes **personal iMessage data**. ALL output is sensitive.
 - `contacts_overrides.json` (real names and numbers)
 - Copies of `chat.db` or of the address book
 - Names added to `EXCLUDED_CONTACTS` in `config.py`
+- `ios/Config/Local.xcconfig` (the developer's Apple team) and stories used to try the app
 
 ### Safe to commit:
 - Source code (`.py` files and `wrapped`, without hardcoded personal data)
 - Tests: every person, number and message in them is invented (`tests/fakemac.py`)
+- The iPhone app in `ios/`. Its `Example.json` is made from the invented Mac (`ios/Tools/make_example.py`)
 - `CLAUDE.md`, `README.md`, `requirements*.txt`, `.github/`
 - Screenshots made from the invented Mac, never from a real history
 - `.gitignore`
@@ -69,9 +71,13 @@ This project processes **personal iMessage data**. ALL output is sensitive.
 - `./wrapped` is the way in for users: it creates `venv/`, installs `requirements.txt` (plus the optional
   `requirements-contacts.txt`) and runs `main.py`. It must keep working with the bash 3.2 of macOS.
 - Python 3.9 to 3.14, pandas 2 and 3, Intel and Apple Silicon. Packages need ready-made wheels for all of them.
-- `chat.db` and the address book are only ever opened read-only. Nothing is sent over the network.
+- `chat.db` and the address book are only ever opened read-only. Nothing is sent over the network, with one exception
+  that the user asks for: `./wrapped --iphone` gives the finished story, never the messages, to the app on their own
+  phone (`iphone.py`). How and why: `docs/plans/2026-12-22-iphone-app-design.md`.
 - Tests: `venv/bin/python -m pip install -r requirements-dev.txt`, then `venv/bin/python -m pytest`.
   `tests/smoke.sh FOLDER` runs the launcher for real on an invented Mac. Do not test on a real history.
+- The iPhone app shows the numbers of `story/data.py` and never works out its own. When a card or a key changes there,
+  change `ios/Wrapped/Model/Story.swift` and the card in `ios/Wrapped/Cards/` too, and make `Example.json` again.
 - What counts as a message, and which numbers include group chats, is described in `README.md` under
   "What is counted". Change both together.
 

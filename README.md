@@ -4,10 +4,12 @@ A year in review of your Messages, in the style of Spotify Wrapped. It reads the
 on your Mac and makes two HTML pages: a story of full-screen cards to click through, and a long
 report with every number behind it. Your top people and group chats, streaks, busiest days,
 favorite hours, emoji, phrases, reply times and more, with the photos from your contacts.
+The story also plays in an [iPhone app](#on-your-iphone).
 
 **Private by design.** Everything runs on your Mac. Your messages and contacts are only read,
 never changed, and never sent anywhere. The internet is used once, to download the Python
-packages and a word list during the first run.
+packages and a word list during the first run. If you use the iPhone app, your Mac gives it the
+finished story directly, without a server in between.
 
 ## Quick start
 
@@ -44,6 +46,20 @@ warnings are about everything that app could do; this program only reads your me
 
 You can take the permission away again afterwards.
 
+## On your iPhone
+
+The same story as a native app. An iPhone app is not allowed to read messages, so your Mac still does
+the counting:
+
+1. On your Mac, run `./wrapped --iphone`.
+2. On your iPhone, open **Wrapped**, tap **Get my Wrapped**, and tap **Allow** when it asks about your
+   local network. Both devices need to be on the same Wi-Fi.
+3. The iPhone shows six digits. Type them on your Mac, and the story plays.
+
+After that the story stays on the phone and needs neither the Mac nor a network. The app is not in the
+App Store: [ios/README.md](ios/README.md) says how to put it on your phone with Xcode.
+[How it works](docs/plans/2026-12-22-iphone-app-design.md) explains the design.
+
 ## Options
 
 | Command | Report |
@@ -51,6 +67,7 @@ You can take the permission away again afterwards.
 | `./wrapped` | This year so far (in January: last year) |
 | `./wrapped --year 2024` | One calendar year |
 | `./wrapped --all-time` | Your whole history |
+| `./wrapped --iphone` | Also sends the story to the [iPhone app](#on-your-iphone) |
 | `./wrapped --check` | No report, only checks that everything is ready |
 | `./wrapped --no-open` | Makes the pages without opening them |
 | `./wrapped --no-photos` | Shows initials instead of contact and group photos |
@@ -130,6 +147,9 @@ Start with `./wrapped --check`. It says what is ready and what is not.
   iCloud on both, open Messages on the Mac and give it time. If the story starts later than you
   expect, check **Messages > Settings > General > Keep messages** too. Deleted messages, and those removed by
   a "Keep Messages" limit, are gone.
+- **The iPhone does not find the Mac:** both need the same Wi-Fi, a VPN has to be off on both, and
+  Wrapped needs **Settings > Apps > Wrapped > Local Network** on the iPhone. Some guest and campus
+  networks keep devices apart. Use another Wi-Fi there, or try the Personal Hotspot of the iPhone.
 - **Names are missing:** open the Contacts app and check that the people are there.
 - **"Permission denied" when starting:** run `bash wrapped` instead of `./wrapped`.
 - **No suitable Python:** version 3.9 or newer is needed. `./wrapped` lists ways to get it. To use
@@ -148,7 +168,8 @@ venv/bin/python -m pytest
 The tests use an invented Mac with invented people, never your data. To see a report from it,
 run `venv/bin/python tests/fakemac.py /tmp/fakemac` and then the command it prints.
 `venv/bin/python main.py` takes the same options as `./wrapped`, except that it covers all time unless you
-pass `--year`, and opens the report only with `--open`.
+pass `--year`, and opens the report only with `--open`. The iPhone app and its tests are in
+[ios/](ios/README.md).
 
 ## Credits
 

@@ -14,7 +14,10 @@ This needs a shell on their Mac. In a chat without one, walk the person through 
    app completely and reopen it. Then run `./wrapped` again. Never try to work around this permission.
 4. The story opens in the default browser. To open it again, or in Chrome:
    `open -a "Google Chrome" output/story_<year>.html` (`output/story.html` for all time).
-5. If something else fails, run `./wrapped --check` and follow what it says.
+5. If the person wants the story on their iPhone: the app is in `ios/` and is installed with Xcode, see
+   ios/README.md. `./wrapped --iphone` then asks for a number that the phone shows. You cannot see it, so ask
+   the person to run that command in their own terminal window.
+6. If something else fails, run `./wrapped --check` and follow what it says.
 
 Privacy: `output/` and the Messages database hold private conversations, including other people's. Do not
 read, print, summarize, upload or commit them. You do not need to look inside to finish this: the exit code and
