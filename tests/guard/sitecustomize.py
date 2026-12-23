@@ -3,7 +3,8 @@
 It is the safety net of the test suite, and it plays the parts of a Mac that a test cannot have:
 
 - Nothing may read the real Messages history or the real address book (FAKEMAC_REAL_HOME).
-- Nothing may use the network. An attempt is written to FAKEMAC_LOG and refused.
+- Nothing may use the network. An attempt is written to FAKEMAC_LOG and refused. Only a connection
+  from this machine to itself is allowed: that is how the tests play the iPhone.
 - The Contacts framework is not importable, unless FAKEMAC_CONTACTS says how it should behave.
 - Nothing may open a window: conftest puts a stand-in for `open` first on PATH, which only writes to
   the log, and the real one is refused.
@@ -62,6 +63,8 @@ def _hook(event, args):
         target = args[1] if event in ("socket.connect", "socket.sendto") else args[0]
         if event == "socket.connect" and isinstance(target, (str, bytes)):
             return                                      # a local (unix) socket
+        if event in ("socket.connect", "socket.getaddrinfo") and (target if isinstance(target, str) else target[0]) == "127.0.0.1":
+            return
         note("NETWORK", "%s %s" % (event, target))
         raise OSError("the network is off in the tests")
     if event == "subprocess.Popen":

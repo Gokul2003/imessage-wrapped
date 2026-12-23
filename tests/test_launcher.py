@@ -146,6 +146,7 @@ def test_default_year_follows_the_clock(mac):
     (["--year=2021", "--no-open"], ["--year=2021"]),
     (["--all-time"], ["--all-time", "--open"]),
     (["--all-time", "--open"], ["--all-time", "--open"]),
+    (["--iphone", "--year=2021"], ["--iphone", "--year=2021"]),      # the story plays on the phone
 ])
 def test_options_pass_through(mac, given, passed):
     assert mac.run(*given).returncode == 0
@@ -275,6 +276,12 @@ def test_missing_permission_is_explained_before_the_setup(mac):
     assert not mac.venv.exists()
     remote = mac.run(SSH_CONNECTION="10.0.0.1 1 10.0.0.2 22")
     assert_plain_failure(remote, "Remote Login")
+
+
+def test_the_iphone_is_mentioned_when_it_gets_something(mac):
+    mac.db.chmod(0)
+    assert_plain_failure(mac.run("--iphone"), "Your messages stay on this Mac", "take the permission away")
+    assert "Nothing leaves" not in mac.run("--iphone").stdout
 
 
 @pytest.mark.parametrize("version, longer", [("12.7.6", False), ("15.5", False), ("27.0.1", False), ("27.2", False),

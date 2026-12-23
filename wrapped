@@ -55,6 +55,7 @@ Usage: ./wrapped [options]
   (no options)     this year so far (in January: last year)
   --year YEAR      one calendar year, for example --year 2024
   --all-time       your whole history
+  --iphone         send the story to the Wrapped app on your iPhone (see ios/README.md)
   --check          only check that everything is ready, and say what is not
   --no-open        do not open the story when it is done
   --no-photos      initials instead of contact and group photos
@@ -356,8 +357,14 @@ and contacts."
   3. Quit $app completely (Command-Q), open it again, and run ./wrapped again."
   fi
   [ -n "${TMUX:-}" ] && say "     You are in tmux: also run \"tmux kill-server\" first."
-  say "
-Nothing leaves your Mac. You can take the permission away again when you are done."
+  if [ "$IPHONE" = 1 ]; then
+    say "
+Your messages stay on this Mac: your iPhone only gets the finished numbers."
+  else
+    say "
+Nothing leaves your Mac."
+  fi
+  say "You can take the permission away again when you are done."
   if [ -t 0 ] && [ -t 1 ]; then
     printf '\nOpen that settings page now? [Y/n] '
     read -r answer || answer=n
@@ -375,6 +382,7 @@ Shortcut to that page:  open \"$pane\""
 
 ARGS=()
 OPEN=1
+IPHONE=0
 CHECK_ONLY=0
 HAVE_PERIOD=0
 DB=${WRAPPED_DB:-$HOME/Library/Messages/chat.db}
@@ -394,6 +402,7 @@ while [ $# -gt 0 ]; do
     --open) OPEN=1 ;;
     --no-open) OPEN=0 ;;
     --no-photos) ARGS+=("$1") ;;
+    --iphone) IPHONE=1; ARGS+=("$1") ;;
     --year | --db)
       [ $# -ge 2 ] || die "$1 needs a value, see ./wrapped --help"
       if [ "$1" = --db ]; then DB=$2; else check_year "$2"; fi
@@ -454,7 +463,8 @@ if [ "$CHECK_ONLY" = 1 ]; then
 fi
 
 RUN_ARGS=(${ARGS[@]+"${ARGS[@]}"})
-[ "$OPEN" = 1 ] && RUN_ARGS+=(--open)
+# With --iphone the story plays on the phone, so no browser window opens.
+[ "$OPEN" = 1 ] && [ "$IPHONE" = 0 ] && RUN_ARGS+=(--open)
 
 make_report() {
   local report

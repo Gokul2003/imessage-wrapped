@@ -1,6 +1,7 @@
 """The options of main.py, and the environment settings that let it run on any Mac."""
 import json
 import re
+import sys
 
 import pytest
 
@@ -22,7 +23,7 @@ def small(name="Ana", n=8, **kw):
 def test_help(tmp_path):
     run = run_main(tmp_path, "--help")
     assert run.code == 0
-    for option in ("--year", "--all-time", "--db", "--open", "--no-photos", "--check"):
+    for option in ("--year", "--all-time", "--db", "--open", "--iphone", "--no-photos", "--check"):
         assert option in run.out, option
 
 
@@ -149,6 +150,32 @@ def test_open_option_opens_the_story(tmp_path):
     run = run_main(tmp_path, "--open", mac=small()).ok()
     assert any("story.html" in x for x in run.logged("OPEN")), run.log
     assert 'href="wrapped.html"' in (run.output / "story.html").read_text(encoding="utf-8")
+
+
+# Runs main.py, and shows what would go to the phone instead of waiting for one
+WITHOUT_PHONE = [sys.executable, "-c", "import json, runpy, sys; sys.argv = sys.argv[2:]; sys.path.insert(0, sys.argv[0].rpartition('/')[0]); import iphone; "
+                 "iphone.send = lambda story: print('SENT ' + json.dumps(story)); runpy.run_path(sys.argv[0], run_name='__main__')"]
+
+
+@pytest.mark.background
+def test_iphone_option_sends_the_data_of_the_story(tmp_path):
+    """The pages are written as always, and then the phone's turn comes. What happens then is in test_iphone.py."""
+    run = run_main(tmp_path, "--iphone", mac=small(), prefix=WITHOUT_PHONE).ok()
+    story = json.loads(re.search("^SENT (.*)$", run.out, re.M)[1])
+    assert story["total"] == 16 and story["number_one"]["name"] == "Ana Castellan"
+    assert (run.output / "story.html").exists() and (run.output / "wrapped.html").exists()
+
+
+@pytest.mark.background
+def test_iphone_option_says_first_what_is_missing(tmp_path):
+    """Then it waits for the person, who may want to sync the older messages before."""
+    m = FakeMac()
+    ana = m.saved("Ana", "Castellan", "+12025550101")
+    chat = m.direct(ana)
+    for i in range(12):
+        m.send(chat, (ME, ana)[i % 2], m.local(2025, 11, 24 + i // 2), "plain words here")
+    out = run_main(tmp_path, "--iphone", "--year", "2025", mac=m, prefix=WITHOUT_PHONE).ok().out
+    assert 0 < out.find("no messages from before November 24, 2025") < out.find("SENT ")
 
 
 @pytest.mark.background

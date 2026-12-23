@@ -146,9 +146,10 @@ def _write_page(html, filename):
     return path
 
 
-def main(year=None, photos=True):
+def main(year=None, photos=True, to_iphone=False):
     """Make the story and the long report for one year, or for everything, and return the path of the
-    story. photos=False: initials instead of pictures. Raises WrappedError."""
+    story. photos=False: initials instead of pictures. to_iphone=True: also give the story to the app
+    on an iPhone, see iphone.py. Raises WrappedError."""
     print("=" * 60)
     print("iMessage Wrapped Generator")
     print("=" * 60)
@@ -157,7 +158,7 @@ def main(year=None, photos=True):
             raise WrappedError(problem)
     from analysis.report_inputs import build_report_inputs
     from report import generate_report
-    from story import add_photos, generate_story
+    from story import add_photos, build_story_data, render_story
 
     df_all, drop_log = load_messages()
     report_kwargs = build_report_inputs(df_all, drop_log, year)
@@ -171,13 +172,19 @@ def main(year=None, photos=True):
     suffix = "" if year is None else f"_{year}"
     faces = add_photos(report_kwargs, df_all) if photos else report_kwargs
     report_path = _write_page(generate_report(**faces), f"wrapped{suffix}.html")
-    story = generate_story(report_kwargs, df_all=df_all, report_href=report_path.name, photos=photos)
-    story_path = _write_page(story, f"story{suffix}.html")
+    story = build_story_data(report_kwargs, df_all=df_all, photos=photos)
+    story_path = _write_page(render_story(story, report_href=report_path.name), f"story{suffix}.html")
+    note = _late_start(df_all, year)
+    if to_iphone:
+        import iphone
+        if note:
+            print(f"\n{note}")
+        iphone.send(story)
+        return story_path
 
     print("\n" + "=" * 60)
     print("Done!")
     print(f"Data saved to: {config.DATA_DIR}")
-    note = _late_start(df_all, year)
     if note:
         print(f"\n{note}")
     print("\nOpen the story with (its last card links to the full report):")
@@ -233,6 +240,7 @@ def cli(argv=None):
     period.add_argument("--all-time", action="store_true", help="your whole history (the default)")
     parser.add_argument("--db", metavar="PATH", help="read this copy of chat.db")
     parser.add_argument("--open", action="store_true", help="open the story when it is done")
+    parser.add_argument("--iphone", action="store_true", help="send the story to the Wrapped app on your iPhone")
     parser.add_argument("--no-photos", action="store_true", help="show initials instead of contact and group photos")
     parser.add_argument("--check", action="store_true", help="only check that everything is ready")
     args = parser.parse_args(argv)
@@ -241,7 +249,7 @@ def cli(argv=None):
     try:
         if args.check:
             return 0 if doctor() else 1
-        path = main(args.year, photos=not args.no_photos)
+        path = main(args.year, photos=not args.no_photos, to_iphone=args.iphone)
     except WrappedError as e:
         problem = str(e)
     except sqlite3.Error as e:
