@@ -15,8 +15,9 @@ This needs a shell on their Mac. In a chat without one, walk the person through 
 4. The story opens in the default browser. To open it again, or in Chrome:
    `open -a "Google Chrome" output/story_<year>.html` (`output/story.html` for all time).
 5. If the person wants the story on their iPhone: the app is in `ios/` and is installed with Xcode, see
-   ios/README.md. `./wrapped --iphone` then asks for a number that the phone shows. You cannot see it, so ask
-   the person to run that command in their own terminal window.
+   ios/README.md. It can count on the phone itself with a shortcut. `make_shortcut.py --sign` makes that one with
+   the Apple Account of this Mac, so ask first. Or `./wrapped --iphone` sends the story over. It asks for a
+   number that the phone shows. You cannot see it, so ask the person to run it in their own terminal window.
 6. If something else fails, run `./wrapped --check` and follow what it says.
 
 Privacy: `output/` and the Messages database hold private conversations, including other people's. Do not

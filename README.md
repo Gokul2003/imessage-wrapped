@@ -4,12 +4,12 @@ A year in review of your Messages, in the style of Spotify Wrapped. It reads the
 on your Mac and makes two HTML pages: a story of full-screen cards to click through, and a long
 report with every number behind it. Your top people and group chats, streaks, busiest days,
 favorite hours, emoji, phrases, reply times and more, with the photos from your contacts.
-The story also plays in an [iPhone app](#on-your-iphone).
+There is an [iPhone app](#on-your-iphone), too. It also works without a Mac.
 
 **Private by design.** Everything runs on your Mac. Your messages and contacts are only read,
 never changed, and never sent anywhere. The internet is used once, to download the Python
-packages and a word list during the first run. If you use the iPhone app, your Mac gives it the
-finished story directly, without a server in between.
+packages and a word list during the first run. The iPhone app counts on the iPhone, or gets the
+finished story from your Mac directly, without a server in between.
 
 ## Quick start
 
@@ -48,16 +48,24 @@ You can take the permission away again afterwards.
 
 ## On your iPhone
 
-The same story as a native app. An iPhone app is not allowed to read messages, so your Mac still does
-the counting:
+The same story as a native app for iOS 26 or newer, in one of two ways:
+
+**With the iPhone alone.** iOS lets no app read messages, but a shortcut may. So the app comes with one,
+which hands your messages to the app on the same phone:
+
+1. Open **Wrapped**, tap **Make my Wrapped**, add the shortcut and go back to the app.
+2. iOS asks three times whether the shortcut may. Tap the last button each time.
+3. The app counts this year, the newest messages first. After the last 30 days you can already play it.
+
+**With your Mac, in seconds:**
 
 1. On your Mac, run `./wrapped --iphone`.
-2. On your iPhone, open **Wrapped**, tap **Get my Wrapped**, and tap **Allow** when it asks about your
-   local network. Both devices need to be on the same Wi-Fi.
+2. On your iPhone, open **Wrapped**, tap **Got a Mac? That's faster**, and tap **Allow** when it asks about
+   your local network. Both devices need to be on the same Wi-Fi.
 3. The iPhone shows six digits. Type them on your Mac, and the story plays.
 
-After that the story stays on the phone and needs neither the Mac nor a network. The app is not in the
-App Store: [ios/README.md](ios/README.md) says how to put it on your phone with Xcode.
+After that the story stays on the phone. The app is not in the App Store: [ios/README.md](ios/README.md)
+says how to put it on your phone with Xcode, which needs a Mac once.
 [How it works](docs/plans/2026-12-22-iphone-app-design.md) explains the design.
 
 ## Options
@@ -112,6 +120,12 @@ name are the same; an SMS or RCS copy may lack the name.
 
 So the big total is always individual plus group messages, and a person's number is what the two
 of you wrote to each other directly. Times are in your Mac's time zone.
+
+**The iPhone app on its own** counts by the same rules, but iOS tells it less than the Mac's database. It
+covers this year (in January the last one). Who you are and which chats are groups it works out from the
+names, second copies count as messages, and there are no photos and no card about somebody new. A group
+in which only one other person wrote may count as a chat with that person if it has their name. If you have
+no card of your own in Contacts, texts in groups from people whom you have not saved count as yours.
 
 ## Your data
 

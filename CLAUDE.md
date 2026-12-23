@@ -45,6 +45,7 @@ This project processes **personal iMessage data**. ALL output is sensitive.
 - `wrapped*.html` reports, wherever they are saved
 - `*_personal*` files
 - `contacts_overrides.json` (real names and numbers)
+- `*.shortcut` files (signed with somebody's Apple Account)
 - Copies of `chat.db` or of the address book
 - Names added to `EXCLUDED_CONTACTS` in `config.py`
 - `ios/Config/Local.xcconfig` (the developer's Apple team) and stories used to try the app
@@ -76,8 +77,12 @@ This project processes **personal iMessage data**. ALL output is sensitive.
   phone (`iphone.py`). How and why: `docs/plans/2026-12-22-iphone-app-design.md`.
 - Tests: `venv/bin/python -m pip install -r requirements-dev.txt`, then `venv/bin/python -m pytest`.
   `tests/smoke.sh FOLDER` runs the launcher for real on an invented Mac. Do not test on a real history.
-- The iPhone app shows the numbers of `story/data.py` and never works out its own. When a card or a key changes there,
-  change `ios/Wrapped/Model/Story.swift` and the card in `ios/Wrapped/Cards/` too, and make `Example.json` again.
+- The iPhone app gets its numbers from `story/data.py`, or counts them itself by the same rules in `ios/Wrapped/Counting/`.
+  When a card or a key changes, change `ios/Wrapped/Model/Story.swift` and the card in `ios/Wrapped/Cards/` too, and make
+  `Example.json` again. When a number is counted in another way, change both sides and run `ios/Tools/make_histories.py`.
+  `tests/test_ios_app.py` fails when the Python side has changed, `swift test --package-path ios` when the Swift side has. Run both.
+- The shortcut of the app is on other people's phones. Its name and its steps (`ios/Wrapped/Reading/Steps.swift`) never change.
+  `make_shortcut.py --sign` uses the Apple Account of the Mac it runs on: only run it when the user asks for it.
 - What counts as a message, and which numbers include group chats, is described in `README.md` under
   "What is counted". Change both together.
 
