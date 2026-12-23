@@ -9,8 +9,8 @@ let package = Package(
     targets: [
         .target(name: "Wrapped", path: "Wrapped", exclude: [
             "Resources", "App/Launch.swift", "App/RootView.swift", "App/Screen.swift", "App/WelcomeView.swift", "App/WrappedApp.swift",
-            "Connect/Connector.swift", "Connect/ConnectView.swift", "Player/StoryView.swift",
+            "Connect/Connector.swift", "Connect/ConnectView.swift", "Player/StoryView.swift", "Reading/ReadingView.swift", "Reading/Steps.swift",
         ]),
-        .testTarget(name: "WrappedTests", dependencies: ["Wrapped"], path: "WrappedTests"),
+        .testTarget(name: "WrappedTests", dependencies: ["Wrapped"], path: "WrappedTests", exclude: ["Histories.deflate"]),
     ]
 )
