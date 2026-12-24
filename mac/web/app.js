@@ -134,28 +134,20 @@ async function count(files, tries = 0) {
 }
 
 /* ---------------------------------------------------------------- the story */
-let drawing = false, shut = [];                                         // shut: group photos macOS did not let the app open
-hear.need = async ({paths}) => {
-  const {files, closed} = await mac('attachments', {paths}).catch(() => ({files: [], closed: []}));
-  shut = closed;
-  worker.postMessage({type: 'files', files});
-};
-/** before: the same story without the group photos. If the new one does not work out, that one simply stays. */
-async function play(year, before) {
-  if (drawing || !before && app.year === year && app.screen === 'player') return;
+let drawing = false;
+// The photos that groups have of their own. The Mac may ask for them now (Bridge.swift). Without them those groups get letters
+hear.need = async ({paths}) => worker.postMessage({type: 'files', files: await mac('attachments', {paths}).catch(() => [])});
+async function play(year) {
+  if (drawing || app.year === year && app.screen === 'player') return;
   drawing = true;
   try {
     if (!app.stories[year]) {
       $('drawing').hidden = false;
-      shut = [];
       const done = Promise.race([answer('story'), answer('failed')]);
       worker.postMessage({type: 'story', year: year === 'all' ? undefined : year, photos: true});
       const d = await done;
-      if (d.type === 'failed') {
-        if (before) { app.stories[year] = before; return; }
-        return await explain(full(d) ? 'limit' : 'broken', null, d.error);
-      }
-      app.stories[year] = {...d, closed: shut};
+      if (d.type === 'failed') return await explain(full(d) ? 'limit' : 'broken', null, d.error);
+      app.stories[year] = d;
     }
     app.year = year;
     for (const b of $('years').children) b.setAttribute('aria-pressed', b.dataset.year === String(year));
@@ -163,39 +155,11 @@ async function play(year, before) {
     frame.srcdoc = app.stories[year].html;
     await Promise.race([loaded, wait(5000)]);
     $('drawing').hidden = true;
-    offerPhotos();
     await show('player');
     $('live').textContent = 'Your story is ready';
     frame.focus();
   } finally { drawing = false; $('drawing').hidden = true; }
 }
-
-/* ---------------------------------------------------------------- group photos, when macOS kept them closed */
-const ADD = '+ Add group photos', button = $('photos');
-let noThanks = false;
-function offerPhotos() {
-  button.hidden = noThanks || !app.stories[app.year]?.closed.length;
-  button.textContent = ADD; button.disabled = false;
-}
-button.onclick = async () => {
-  if (drawing) return;                                                    // by keyboard: the dots cover the button
-  const year = app.year, before = app.stories[year], story = $('story').contentWindow;
-  button.disabled = true;
-  story.postMessage('wait', '*');                                         // nobody sees it under the question
-  const answer = await mac('photos', {paths: before.closed}).catch(() => 'cancelled');
-  if (answer !== 'ok') story.postMessage('go on', '*');
-  if (answer === 'wrong') { button.textContent = $('live').textContent = 'Not that folder. Try again'; button.disabled = false; return; }
-  noThanks = true;                                                        // asked and answered, whatever the answer was
-  if (answer === 'ok') {
-    for (const y in app.stories) if (app.stories[y].closed.length) delete app.stories[y];     // the other years get theirs when they are next opened
-    await play(year, before);
-    story.postMessage('go on', '*');                                      // if it could not be made again, the old one is still there
-  } else if (answer !== 'cancelled') {
-    button.textContent = $('live').textContent = answer === 'missing' ? 'Those photos are not on this Mac' : 'macOS kept them closed';
-    await wait(5000);
-  }
-  offerPhotos();
-};
 
 /* ---------------------------------------------------------------- when something is in the way */
 const again = ['Try again', '', b => start(b)], quit = ['Quit', '', () => mac('quit')];

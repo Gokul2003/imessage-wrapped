@@ -68,12 +68,9 @@ h2:focus{outline:none}
 #years button{height:38px;padding:0 15px;border-radius:19px;color:var(--cream);font-size:16px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
 #years button[aria-pressed=true]{background:var(--lime);color:var(--ink)}
 #years button:hover:not([aria-pressed=true]){background:rgba(255,243,224,.16)}
-#years button:focus-visible,#photos:focus-visible{outline:3px solid var(--lime);outline-offset:3px}
-#photos{position:absolute;top:88px;right:22px;height:38px;padding:0 15px;border-radius:19px;background:var(--ink);color:var(--cream);font-size:16px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
-#photos:hover:enabled{background:var(--lime);color:var(--ink)}
-#photos:disabled{cursor:default}
+#years button:focus-visible{outline:3px solid var(--lime);outline-offset:3px}
 #drawing{position:absolute;inset:0;display:grid;place-items:center;background:var(--violet);color:var(--cream);font-size:min(26vw,40vh)}
-@media (max-aspect-ratio:5/4){#player{background:var(--ink)}#story{top:84px;height:calc(100% - 84px)}#years{right:50%;transform:translateX(50%)}#photos{top:38px;background:rgba(255,243,224,.16)}}
+@media (max-aspect-ratio:5/4){#player{background:var(--ink)}#story{top:84px;height:calc(100% - 84px)}#years{right:50%;transform:translateX(50%)}}
 
 /* the next screen's colour grows out of the button */
 #wipe{position:fixed;left:0;top:0;width:100px;height:100px;margin:-50px;border-radius:50%;pointer-events:none;visibility:hidden}

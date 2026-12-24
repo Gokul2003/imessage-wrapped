@@ -32,22 +32,26 @@ final class Card {
     /// The folder the person allowed, or nil
     func ask() async -> URL? {
         await withCheckedContinuation { done in
+            var over = false
             panel.alphaValue = 0                            // until the card is in its place
+            // Before it opens: then macOS makes it wider by itself if a line of its text needs that. Set afterwards, the size can be
+            // too small for what is inside, and Allow is cut off
+            panel.setContentSize(Self.size)
             panel.begin { [self] answer in
+                over = true
                 lift()
                 notes.forEach(NotificationCenter.default.removeObserver)
                 veil?.removeFromSuperview()
                 window.standardWindowButton(.closeButton)?.isEnabled = true
                 done.resume(returning: answer == .OK ? panel.url : nil)
             }
-            put()
+            if !over { put() }                              // over already: macOS could not open it. Nothing would take the card away again
         }
     }
 
     private func put() {
         window.standardWindowButton(.closeButton)?.isEnabled = false
         window.addChildWindow(panel, ordered: .above)       // so that it moves along
-        panel.setContentSize(Self.size)
 
         // The page behind has nothing to say now, and must not get any clicks
         let veil = Veil(frame: window.contentView!.bounds)

@@ -16,7 +16,7 @@ final class SelfTest: Outside, WKScriptMessageHandler {
     private let home: URL, now: String, zone: String, cardFile: String?, out: URL?, situation: String, screens: Bool, leak: String?
     private var web: WKWebView!, story: WKFrameInfo?, picture: Data?, bad = 0, checked = 0
     private var asked: [URL] = [], answers: [(URL) -> URL?] = []      // the panel: where it opened, and what the person will do next
-    private var waits: [Bool] = []                                     // was the story standing still while the panel was open?
+    private var during: [String] = []                                  // the screen behind the panel
     private var did: [String] = [], memory = Set<String>(), starts: [(high: Int, small: Bool)] = []
     private let began = Date()
 
@@ -45,14 +45,12 @@ final class SelfTest: Outside, WKScriptMessageHandler {
     override func pageDied() { if situation != "died" { fail("the web process ended") } }
 
     /// The panel. With no answer prepared the person clicks Allow and macOS does not accept it.
-    override func choose(_ folder: URL, _ words: Card.Words) async -> URL? {
+    override func choose(_ folder: URL, _ words: Card.Words, later: Bool) async -> URL? {
         asked.append(folder)
-        if folder != messages { try? await Task.sleep(nanoseconds: 200_000_000); waits.append(await stands()) }
+        if later { try? await Task.sleep(nanoseconds: 300_000_000) }        // the person takes a moment, and everything has to wait
+        during.append((try? await js("app.screen")) as? String ?? "")
+        check("each folder has its own question, and only the one for the group photos may find the person in another app", later == (folder != messages) && words.title == (later ? Bridge.groupPhotos : Bridge.texts).title, quiet: true)
         return answers.isEmpty ? folder : answers.removeFirst()(folder)
-    }
-    private func stands() async -> Bool {
-        guard let story else { return false }
-        return (try? await web.evaluateJavaScript("Story.paused", in: story, contentWorld: .page)) as? Bool ?? false
     }
     override func save(_ name: String, _ data: Data) async -> Bool { picture = data; write(name, data); return true }
 
@@ -128,8 +126,9 @@ final class SelfTest: Outside, WKScriptMessageHandler {
             try await shows("after a click on \(year)", expected)
             try await faces()
         }
-        check("the group photos are in, and nothing more is offered", try await pictures(more: true, offered: false))
+        check("the group photos are in", try await groupPhotos() > 0)
         if situation == "" { check("no panel was needed", asked.isEmpty) }
+        if situation == "photos" { check("once open they stay open: no other year asked again", asked.count == 5) }
         try await pressSave()
         if let leak { try await tryToLeak(leak) }
         if screens { try await drawScreens() }
@@ -178,47 +177,31 @@ final class SelfTest: Outside, WKScriptMessageHandler {
             await shot("2-cancelled")
             try await press("go"); try await story()
             check("the panel came back every time, always in the real folder", asked == Array(repeating: messages, count: 5))
-        case "photos":                  // Attachments stays closed, as on macOS 27
+        case "photos":                  // Attachments stays closed, as on macOS 27: one question while the story is drawn, never a second
             chmod(attachments, 0)
-            try await press("go"); try await story()
-            let folder = messages.appendingPathComponent("Attachments", isDirectory: true)
-            check("the story plays without the group photos, and offers them", try await pictures(more: false, offered: true) && asked.isEmpty)
-            await shot("2-offer")
-            answers = [{ _ in elsewhere }, { _ in nil }, { $0 }]
-            try await press("photos"); try await until("!document.getElementById('photos').disabled", 10)
-            check("another folder: \(try await js("document.getElementById('photos').textContent") ?? "")", try await pictures(more: false, offered: true) && asked == [folder])
-            let goes = await stands() == false
-            check("the story waited meanwhile, and goes on", waits == [true] && goes)
-            await shot("2-offer-wrong")
-            if let frame = self.story { _ = try await web.evaluateJavaScript("Story.pause(); 1", in: frame, contentWorld: .page) }
-            try await press("photos"); try await until("document.getElementById('photos').hidden", 10)
-            check("Cancel means no thanks: the button goes, the story stays", try await js("app.screen") as? String == "player" && asked.count == 2)
-            check("a story that the person had stopped stays stopped", await stands())
+            let folder = messages.appendingPathComponent("Attachments", isDirectory: true), away = attachments + "-away"
+            func once(_ what: String, _ answer: @escaping (URL) -> URL?) async throws -> Int {
+                let before = asked.count
+                answers = [answer]
+                try await press("go"); try await until("app.screen === 'work'", 10); try await story()
+                check("\(what): asked once, for Attachments, before the story", try await js("app.screen") as? String == "player" && asked.dropFirst(before) == [folder] && during.last == "work")
+                return try await groupPhotos()
+            }
+            check("Cancel means letters", try await once("Cancel") { _ in nil } == 0)
+            await shot("2-letters")
             try await js("document.querySelector('#years button[data-year=\"all\"]').click()"); try await until("app.year === 'all' && !drawing", 300)
-            check("and it does not come back with another year", try await pictures(more: false, offered: false))
-            try await js("(noThanks = false, offerPhotos())")
-            try await press("photos"); try await until("/kept/.test(document.getElementById('photos').textContent)", 10)
-            check("macOS does not accept it: says so", asked.count == 3)
-            await shot("2-offer-refused")
-            try await until("document.getElementById('photos').hidden", 10)
-            // the photos are in iCloud only: nothing to add, and the story is not made again for it
-            try await js("(noThanks = false, offerPhotos(), window.same = app.stories.all)")
-            let away = attachments + "-away"
-            answers = [{ rename(attachments, away); return $0 }]
-            try await press("photos"); try await until("/not on this Mac/.test(document.getElementById('photos').textContent)", 10)
-            check("the photos are not there after all: says so", try await js("same === app.stories.all") as? Bool == true)
-            try await until("document.getElementById('photos').hidden", 10)
+            check("and another year does not ask again", try await groupPhotos() == 0 && asked.count == 1)
+            check("another folder means letters", try await once("another folder") { _ in elsewhere } == 0)
+            check("macOS does not accept it: letters", try await once("Allow, in vain") { $0 } == 0)
+            check("the photos are not there after all, but in iCloud only: letters", try await once("Allow, for nothing") { rename(attachments, away); return $0 } == 0)
             rename(away, attachments)
-            try await js("(noThanks = false, offerPhotos())")
-            answers = [{ chmod(attachments, 0o755); return $0 }]
-            try await press("photos"); try await until("app.stories.all && app.stories.all !== same && document.getElementById('drawing').hidden && document.getElementById('photos').hidden", 300)
-            let photos = try await groupPhotos()
-            check("Allow makes the story again, now with \(photos) group photos", photos > 0 && asked.count == 5)
-            await shot("2-offer-taken")
+            let photos = try await once("Allow") { chmod(attachments, 0o755); return $0 }
+            check("Allow shows the \(photos) group photos at once", photos > 0)
+            await shot("2-photos")
         case "gone":                    // no photo is on this Mac, and nothing is closed: a click could not help
             rename(attachments, attachments + "-away")
             try await press("go"); try await story()
-            check("photos that are not on this Mac: nothing is offered", try await pictures(more: false, offered: false))
+            check("photos that are not on this Mac: letters, and no question", try await groupPhotos() == 0 && asked.isEmpty)
             rename(attachments + "-away", attachments)
             try await js("(app.stories = {}, app.year = null, play('all'))"); try await until("app.year === 'all'", 300)
         case "leftover":                // the temporary folder lets nothing be deleted
@@ -254,11 +237,6 @@ final class SelfTest: Outside, WKScriptMessageHandler {
     /// How many groups in the story on screen have their picture
     private func groupPhotos() async throws -> Int { try await js("(app.stories[app.year].numbers.S.groups?.top || []).filter(g => g.photo).length") as? Int ?? -1 }
 
-    private func pictures(more: Bool, offered: Bool) async throws -> Bool {
-        let n = try await groupPhotos(), shown = try await js("!document.getElementById('photos').hidden") as? Bool
-        return (more ? n > 0 : n == 0) && shown == offered
-    }
-
     /// WebKit stops all animation in a window that no screen shows, so a 3 pixel corner of the test's window is on the screen,
     /// as good as transparent and out of reach of the mouse.
     private func place(_ width: Int, _ height: Int) {
@@ -287,17 +265,16 @@ final class SelfTest: Outside, WKScriptMessageHandler {
     private func drawScreens() async throws {
         let ask = "(working(0, 'Your Mac is asking.', 'Now your messages.'), show('work'))"
         let draw = "(working(2, 'Drawing your story.', 'Everything happens on this Mac.', messages(182345)), show('work'))"
-        let offer = "(app.stories[app.year].closed = ['x'], noThanks = false, offerPhotos(), show('player'))"
         // 27.3: the same screen as people with that macOS get it. "limit-first": before anything was counted.
         try await js("(window.really = reason, 1)")
         let on = { (os: String, why: String) in "(reason = why => really(why, [\(os)]), explain('\(why)'))" }
-        let all = [("home", "show('home')"), ("ask", ask), ("draw", draw), ("offer", offer), ("refused", on("27, 0", "refused")), ("refused-27.3", on("27, 3", "refused")),
+        let all = [("home", "show('home')"), ("player", "show('player')"), ("ask", ask), ("draw", draw), ("refused", on("27, 0", "refused")), ("refused-27.3", on("27, 3", "refused")),
                    ("old", on("12, 6", "old")), ("update", on("13, 0", "update")), ("limit-first", "(window.kept = app.loaded, app.loaded = null, explain('limit').then(() => { app.loaded = kept; }))")]
             + ["wrong", "missing", "nobody", "changing", "memory", "limit", "leftover", "broken"].map { ($0, "explain('\($0)')") }
         for (width, height) in [(1180, 800), (960, 660), (960, 900)] {
             web.window?.setContentSize(NSSize(width: width, height: height))
             place(width, height)
-            for (name, code) in all where height != 900 || ["home", "offer", "refused-27.3"].contains(name) {
+            for (name, code) in all where height != 900 || ["home", "player", "refused-27.3"].contains(name) {
                 try await js(code)
                 await shot("\(name)-\(width)x\(height)")
                 let fits = try await js("[...document.querySelectorAll('.screen:not([hidden]) :is(.b, p, li, button, h2)')].every(e => { const r = e.getBoundingClientRect(); return !r.width || r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })") as? Bool

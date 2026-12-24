@@ -31,9 +31,10 @@ refuses to make a zip if a trace of it is in the real app.
 
 ## The permission may last, and how to undo it
 
-- **The Messages folder.** macOS writes the click down on the folder itself (an attribute called `com.apple.macl`), so it may
-  still count the next time you open the app. It is not shown in System Settings, and Apple does not document how to undo it.
-  Howard Oakley (eclecticlight.co, April 2026) found that restarting the Mac is the best and perhaps the only way.
+- **The Messages folder,** and Attachments inside it if you allowed the group photos. macOS writes the click down on the folder
+  itself (an attribute called `com.apple.macl`), so it may still count the next time you open the app. It is not shown in System
+  Settings, and Apple does not document how to undo it. Howard Oakley (eclecticlight.co, April 2026) found that restarting the
+  Mac is the best and perhaps the only way.
 - **Contacts.** System Settings > Privacy & Security > Contacts, switch it off. Or:
   `tccutil reset AddressBook io.github.gokul2003.year-in-yap`
 - **Full Disk Access,** if you used it. System Settings > Privacy & Security > Full Disk Access, select the app, click the
@@ -43,12 +44,11 @@ refuses to make a zip if a trace of it is in the real app.
 
 | You see | It means |
 |---|---|
-| The story plays after Allow | One click is enough on this macOS. This is the usual result. |
+| The story plays after Allow | One click is enough. This is the usual result, but on macOS 27 the question for group photos can come first. |
 | The question goes away and a window with files is left | You clicked **See the folder**, or this macOS did not take the click under the card. That window is the real one: click **Allow** there. Or you pressed a key that picks another folder: click **Cancel**. For your messages, start again. For the group photos, the story goes on without them. |
 | The story plays without a question | The app could already read the folder: an earlier Allow still holds, or it has Full Disk Access. |
-| **+ Add group photos** beside the story | The story is complete without them. macOS did not open Attachments. The button asks for that folder; Cancel means no thanks. |
-| "macOS kept them closed" on that button | macOS did not accept that click either. Full Disk Access would open it. |
-| "Those photos are not on this Mac" on that button | They are in iCloud only. |
+| "Group photos as well?" before the story plays | Some of these groups have a photo of their own, and this macOS keeps those in one more closed folder. **Allow** shows them. After **Cancel** these groups get letters, like groups without a photo. |
+| You allowed that, and the groups still have letters | macOS did not accept that click. Full Disk Access would open the folder. Or the photos are in iCloud only. |
 | "Your Mac wants it by hand." | macOS did not accept the click for Messages. Click **Open Settings** and follow the steps there; the app notices and goes on by itself. |
 | "No texts were read." | The question was cancelled. Click **Dive in** again. |
 | "Not that folder." | Another folder was chosen. **Try again** opens the right place. |
@@ -69,7 +69,7 @@ and the story played. (The app had another name and identifier then.)
 Everything else is tested automatically, apart from these. They need a person, because they need a real macOS dialog, or
 another Mac:
 
-- **The second click, for group photos.** Whether macOS accepts it is not known.
+- **The second click, for group photos.** Whether macOS accepts it is not known. If not, the groups keep their letters.
 - **The card over the folder window** (`Sources/Card.swift`) was tried on macOS 27.0.1 only. On another version it may sit a little
   off, or macOS may not take the click under it. Then it goes away by itself after a second click. `sh test/card.sh live` tells.
 - **macOS 27.3 and later.** Whether the one click still opens Messages there is not known. For other protected folders it does.
@@ -94,8 +94,8 @@ sh test/selftest.sh                     every situation that needs no person, wi
 sh test/selftest.sh "" quick            the same without that history, about 6 minutes
 PART=2/5 sh test/selftest.sh "" quick   only the second of five parts. They can run at the same time: about a minute.
 SHOTS=/some/folder sh test/selftest.sh "" quick      also draws every screen, large and small
-sh test/card.sh                         the question for the folder, over a real folder window with an invented folder. A few
-                                        seconds. It comes to the front: hands off meanwhile, and not with a locked screen.
+sh test/card.sh                         the question for the folder, over a real folder window with an invented folder. About
+                                        20 seconds. It comes to the front: hands off meanwhile, and not with a locked screen.
 sh test/card.sh live                    the same with real clicks and keys, about 50 seconds
 NATIVE=../venv/bin/python sh test/selftest.sh        also compares every number with the Terminal version
 ```

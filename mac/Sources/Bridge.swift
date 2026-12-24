@@ -14,6 +14,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
     private var live = Set<ObjectIdentifier>()              // requests that WebKit has not given up on
     private var waiting: Task<Void, Never>?
     private var leftBehind: URL?
+    private var askedForPhotos = false                      // once after each click on Dive in, whatever the answer was
 
     init(_ outside: Outside) {
         self.outside = outside
@@ -90,10 +91,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
             case "messages": replyHandler(await messages(anew: body["anew"] as? Bool == true), nil)
             case "wait": replyHandler(await untilReadable(), nil)
             case "settings": outside.openSettings(); replyHandler(true, nil)
-            case "attachments":
-                let found = await pictures(paths)
-                replyHandler(["files": offer(found.open), "closed": found.closed] as [String: Any], nil)
-            case "photos": replyHandler(await photos(paths), nil)
+            case "attachments": replyHandler(offer(await pictures(paths)), nil)
             case "save": replyHandler(await save(body["name"] as? String ?? "", body["data"] as? String ?? ""), nil)
             case "show": leftBehind.map(outside.showInFinder); replyHandler(true, nil)
             case "quit": replyHandler(true, nil); outside.quit()
@@ -105,8 +103,8 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
     static let texts = Card.Words(title: ["Can we count", "your texts?"], text: "This opens one folder: Messages.\nIt is only read, and nothing leaves this Mac.", click: "Just click Allow",
                                   panel: "Your Messages folder is already chosen. Just click Allow.\nIt is only read, and nothing leaves this Mac.",
                                   other: "Your Messages folder is not chosen any more. Click Cancel and start again.")
-    static let groupPhotos = Card.Words(title: ["Group photos", "as well?"], text: "They are in one more folder: Attachments.\nOnly the pictures of your group chats are read.", click: "Just click Allow",
-                                        panel: "The group photos are in this folder. It is already chosen, so just click Allow.\nOnly the pictures of your group chats are read, and nothing leaves this Mac.",
+    static let groupPhotos = Card.Words(title: ["Group photos", "as well?"], text: "This opens one more folder: Attachments.\nOnly group photos are read. Cancel skips them.", click: "Just click Allow",
+                                        panel: "The photos of your group chats are in this folder. It is already chosen, so just click Allow.\nOnly those photos are read, and nothing leaves this Mac. Cancel goes on without them.",
                                         other: "The folder with the group photos is not chosen any more. Click Cancel to go on without them.")
 
     private func same(_ a: URL, _ b: URL) -> Bool { a.resolvingSymlinksInPath().standardizedFileURL.path == b.resolvingSymlinksInPath().standardizedFileURL.path }
@@ -116,7 +114,7 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
     /// anew: the person clicked the button. What they chose before is forgotten, or a wrong folder would come back for ever.
     private func messages(anew: Bool) async -> [String: Any] {
         let own = outside.messages
-        if anew { folder = own }
+        if anew { folder = own; askedForPhotos = false }
         var answer = await snapshot(folder)
         if case .refused = answer {
             guard let chosen = await outside.choose(own, Self.texts) else { return ["state": "cancelled"] }
@@ -148,19 +146,17 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
 
     // MARK: group photos
 
-    private func pictures(_ paths: [String]) async -> (open: [(path: String, source: Source)], closed: [String]) {
+    /// The photos that groups in the story have of their own. macOS 27 keeps the folder they are in closed after the click on
+    /// Messages, so that takes the same click once more, one folder further in. The question comes only if there is such a photo.
+    /// Whatever happens to it, the story goes on: a group without a photo here gets letters, like every group that has none.
+    private func pictures(_ paths: [String]) async -> [(path: String, source: Source)] {
         let folder = folder
-        return await Task.detached { Messages.pictures(paths, in: folder) }.value
-    }
-
-    /// macOS 27 can keep Attachments closed after the click on Messages. This is the same click once more, one folder further in.
-    /// Only when the person asks for it: the story is already there without these pictures.
-    private func photos(_ paths: [String]) async -> String {
-        let attachments = folder.appendingPathComponent("Attachments", isDirectory: true)
-        guard let chosen = await outside.choose(attachments, Self.groupPhotos) else { return "cancelled" }
-        let now = await pictures(paths)
-        if !now.open.isEmpty { return "ok" }
-        return now.closed.isEmpty ? "missing" : same(chosen, attachments) ? "refused" : "wrong"
+        let look = { await Task.detached { Messages.pictures(paths, in: folder) }.value }
+        let found = await look()
+        guard !found.closed.isEmpty, !askedForPhotos else { return found.open }
+        askedForPhotos = true
+        _ = await outside.choose(folder.appendingPathComponent("Attachments", isDirectory: true), Self.groupPhotos, later: true)
+        return await look().open
     }
 
     // MARK: Full Disk Access, only when macOS does not accept the panel

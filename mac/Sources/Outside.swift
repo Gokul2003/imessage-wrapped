@@ -9,6 +9,7 @@ import WebKit
 class Outside: NSObject {
     static let name = "Year in Yap"
     var window: NSWindow?
+    private var question: NSOpenPanel?, gone = 0            // gone: how many times the page was stopped
 
     // MARK: what the app finds
 
@@ -66,14 +67,28 @@ class Outside: NSObject {
     }
 
     func quit() { NSApp.terminate(nil) }
-    func pageDied() {}
+    /// The page that asked is not there any more, so its question goes too
+    func pageDied() { gone += 1; question?.cancel(nil) }
 
     // MARK: questions
 
     func contacts() async -> Data? { await People.cards() }
 
     /// The one click. The panel opens inside the folder with nothing else picked, so its button means this folder. See Card.
-    func choose(_ folder: URL, _ words: Card.Words) async -> URL? {
+    /// later: some time after the last click in this app. The person may be typing in another one by now, and there Return must not
+    /// become a yes. So this does not come to the front, and the icon in the Dock hops once. If our window is out of sight (another
+    /// space, the Dock, hidden), the question waits until it is back: the panel would come up without it.
+    func choose(_ folder: URL, _ words: Card.Words, later: Bool = false) async -> URL? {
+        if later {
+            let page = gone
+            NSApp.requestUserAttention(.informationalRequest)
+            var seen = 0                                    // three times in a row, so not in the middle of a swipe from another space
+            while page == gone, seen < 3 {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                seen = window!.occlusionState.contains(.visible) ? seen + 1 : 0
+            }
+            guard page == gone else { return nil }
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -83,7 +98,9 @@ class Outside: NSObject {
         panel.directoryURL = folder
         panel.title = words.title.joined(separator: " ")    // not drawn on macOS 27, but VoiceOver reads it out
         panel.prompt = "Allow"
-        NSApp.activate(ignoringOtherApps: true)
+        question = panel
+        defer { question = nil }
+        if !later { NSApp.activate(ignoringOtherApps: true) }
         return await Card(panel, for: folder, words, over: window!).ask()
     }
 
