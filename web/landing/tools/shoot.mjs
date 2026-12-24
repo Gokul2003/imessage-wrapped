@@ -4,8 +4,8 @@ const here = path.dirname(new URL(import.meta.url).pathname), site = path.resolv
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
 export const requests = [];
 /* The app is not part of the site: vercel.json sends its address on to GitHub. A second server plays GitHub, with a small file. */
-const APP = 'Year-in-Yap.zip', sentOn = JSON.parse(fs.readFileSync(path.join(site, 'vercel.json'))).redirects.some(r => r.source === '/' + APP && /^https:\/\/github\.com\/.+\/releases\/latest\/download\/Year-in-Yap\.zip$/.test(r.destination));
-const github = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename=' + APP }); r.end('PK stand-in for the app'); });
+const APP = 'Year-in-Yap.dmg', sentOn = JSON.parse(fs.readFileSync(path.join(site, 'vercel.json'))).redirects.some(r => r.source === '/' + APP && /^https:\/\/github\.com\/.+\/releases\/latest\/download\/Year-in-Yap\.dmg$/.test(r.destination));
+const github = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename=' + APP }); r.end('stand-in for the app'); });
 await new Promise(ok => github.listen(0, '127.0.0.1', ok));
 export const elsewhere = `http://127.0.0.1:${github.address().port}/${APP}`;
 const server = http.createServer((q, r) => {
@@ -35,6 +35,7 @@ ws.onmessage = m => {
   else if (d.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(d.params.type)) errors.push('CON ' + d.params.args.map(x => x.value).join(' '));
 };
 const send = (method, params = {}, sessionId) => new Promise((r, j) => { pend.set(++id, [r, j]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: prof });      // never into the Downloads of whoever runs this
 async function page(w, h, { mobile = w < 600, ua, platform, touch = mobile, reduced = false, dpr = w < 600 ? 2 : 1, hash = '' } = {}) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' }); const { sessionId: s } = await send('Target.attachToTarget', { targetId, flatten: true });
   const cmd = (m, p) => send(m, p, s);

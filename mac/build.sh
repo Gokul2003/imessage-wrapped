@@ -1,5 +1,5 @@
 #!/bin/sh
-# ./build.sh        builds "build/Year in Yap.app" and the zip to download
+# ./build.sh        builds "build/Year in Yap.app" and the disk image to download
 # ./build.sh test   builds build-test/ instead, for test/selftest.sh: the same app with the self test in it. Never give that one away.
 # Needs Xcode's command line tools and Python 3.14 (the version inside the engine). Signs ad hoc unless told otherwise.
 #   SIGN="Developer ID Application: ..."   sign with that identity (release.sh does this)
@@ -11,7 +11,7 @@ case ${1:-} in
   test) OUT=build-test TEST="-D SELFTEST test/SelfTest.swift" ;;
   *) sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
-APP="$OUT/$NAME.app" ZIP="$OUT/Year-in-Yap.zip"
+APP="$OUT/$NAME.app" DISK="$OUT/Year-in-Yap.dmg"
 rm -rf "$OUT" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web"
 
 # The engine: this repository's own Python code, and what it needs to run inside the app
@@ -56,5 +56,5 @@ lipo -archs "$APP/Contents/MacOS/$NAME"
 [ -z "$TEST" ] || exit 0
 # The one thing that must never get out: a way to write somebody's story to a folder without asking
 ! strings -a "$APP/Contents/MacOS/$NAME" | grep -i "self-test\|selftest" || { echo "The self test is in the app people get."; exit 1; }
-ditto -c -k --keepParent --sequesterRsrc "$APP" "$ZIP"
-du -h "$ZIP" | cut -f1
+./disk.sh "$APP" "$DISK"
+du -h "$DISK" | cut -f1

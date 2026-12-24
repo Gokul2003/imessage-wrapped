@@ -27,7 +27,7 @@ What stays on the Mac: a picture if you save one, a small settings file and WebK
 **No hidden ways in.** The app has one option, `--can-read`: it answers yes or no to "can this process open the Messages
 history?" and ends. It needs that after Full Disk Access was given, takes no path and shows nothing. Anything else that starts
 with `--` ends the app at once. The self test, which can write a story to a folder, is only in the build from `./build.sh test`; `build.sh`
-refuses to make a zip if a trace of it is in the real app.
+refuses to make the file for people if a trace of it is in the real app.
 
 ## The permission may last, and how to undo it
 
@@ -76,6 +76,7 @@ another Mac:
   Some say that macOS then asks by itself; we found no proof. If the click is refused, the "by hand" screen comes. Its Full Disk
   Access steps are from Apple's description, and its Open Settings button can only open Privacy & Security, not the exact list,
   because Apple removed that link.
+- **The disk image** was opened on macOS 27.0.1 only, marked as a download: no question, and its window looks as it should.
 - **macOS 13.0** is the oldest version, and the story needs a WebKit from about 2023. Not tried, we have no older Mac.
 - **Intel** is built but was never run: this Mac has no Rosetta.
 
@@ -87,7 +88,8 @@ test would prove nothing.
 Needs Xcode and Python 3.14, the version inside the engine.
 
 ```
-./build.sh                              the app and its zip, in build/
+./build.sh                              the app and the disk image people download, in build/
+./disk.sh "build/Year in Yap.app" FILE.dmg             only the disk image, around that app
 SIGN="Developer ID Application: NAME (TEAMID)" ./build.sh      the same, signed so that macOS keeps knowing it
 ./build.sh test                         the same app with the self test in it, in build-test/. Never give it away.
 sh test/selftest.sh                     every situation that needs no person, with a 1.3 GB history
@@ -105,6 +107,10 @@ NATIVE=../venv/bin/python sh test/selftest.sh        also compares every number 
 - **The question for the folder.** macOS opens Messages only for a click in its own folder window, and that looks like Finder.
   `Sources/Card.swift` lays a card with one plain question over it and leaves its real Allow and Cancel free. The app cannot
   press them. The card has to say truly what the click does, and it goes as soon as another folder is chosen under it.
+- **The disk image.** `disk.sh` packs the finished app, because a browser cannot download a folder. `Support/disk.swift` draws
+  what stands in its window and `Support/disk.py` says where. Apple's approval is attached to the app in it. The image itself is
+  only signed, because Xcode sends nothing but apps to Apple. macOS opens it like that; Notion and Alfred do the same. Started from
+  the image, the app brings the question "Are you sure?" every time, because macOS cannot write the answer down there.
 - `web/` is the app's pages, `Sources/` the Swift shell, `engine/` runs the Python code in the page (Pyodide).
 - **The changes.** `engine/app.patch` is what the app changes in the code of this repository: contacts arrive as address
   cards, pictures are made by the page instead of `sips`, and nothing is loaded that the story does not use. `build.sh` puts it
@@ -122,6 +128,6 @@ A copy that Apple has not checked ("notarized") does not open on other Macs. So 
 1. Raise `CFBundleVersion` in `Support/Info.plist` (and `CFBundleShortVersionString` when people should notice).
 2. `./release.sh` builds it, asks, sends it to Apple, waits for the approval and attaches it. If that takes too long, stop it
    and go on later with `CONTINUE=1 ./release.sh`. Do not build again before that: it deletes what was sent.
-3. `gh release create v1.0 build/Year-in-Yap.zip` with that version. The website always hands out the newest release, under
-   `/Year-in-Yap.zip` (`web/landing/vercel.json`), so the file must keep its name.
+3. `gh release create v1.0 build/Year-in-Yap.dmg` with that version. The website always hands out the newest release, under
+   `/Year-in-Yap.dmg` (`web/landing/vercel.json`), so the file must keep its name.
 4. Download it once with a browser and open it from Finder.

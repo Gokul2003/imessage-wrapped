@@ -18,7 +18,7 @@ const oldBrowser = () => typeof WebAssembly !== 'object' || typeof Worker !== 'f
   || !DataTransferItem.prototype.webkitGetAsEntry || !CSS.supports('container-type', 'size') || !!engine.check?.();
 
 /* Until this page can make the story itself (engine.js), a Mac gets the app and the page takes no files */
-const inPage = !engine.fake, APP = 'Year-in-Yap.zip';      /* vercel.json says where that file really is */
+const inPage = !engine.fake, APP = 'Year-in-Yap.dmg';      /* vercel.json says where that file really is */
 const first = () => device !== 'Mac' ? 'phone' : !inPage ? 'get' : oldBrowser() ? 'oops' : 'drop';
 
 /* ---------------------------------------------------------------- big words */
@@ -318,7 +318,7 @@ const nothing = () => ({ messages: [], contacts: [], open: async () => null });
 let step = '', got = nothing(), job = null, offline = false;
 make.querySelector('.segs').hidden = !inPage;
 
-/* The app. It starts to download with the click that leads here, once per visit. Safari unpacks it, other browsers do not. */
+/* The app. It starts to download with the click that leads here, once per visit. */
 let fetched = false;
 function fetchApp() {
   if (fetched) return;
@@ -330,7 +330,6 @@ function onItsWay() {
   $('get-title').textContent = 'Now open\u00a0it.'; $('get-first').hidden = true; $('get-again').hidden = false;
 }
 $('get-first').firstElementChild.addEventListener('click', () => { onItsWay(); $('get-title').focus({ preventScroll: true }); });
-make.querySelector(/Safari\//.test(ua) && !/Chrom|Edg|OPR|Android/.test(ua) ? '.zipped' : '.unzipped').remove();
 
 function setStep(s, quiet) {
   step = s; make.dataset.step = s;

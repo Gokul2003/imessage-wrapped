@@ -27,30 +27,35 @@
   ],
   "redirects": [
     {
-      "source": "/Year-in-Yap.zip",
-      "destination": "https://github.com/Gokul2003/imessage-wrapped/releases/latest/download/Year-in-Yap.zip",
+      "source": "/Year-in-Yap.dmg",
+      "destination": "https://github.com/Gokul2003/imessage-wrapped/releases/latest/download/Year-in-Yap.dmg",
       "permanent": false
     },
     {
-      "source": "/:path*",
+      "source": "/Year-in-Yap.zip",
+      "destination": "https://github.com/Gokul2003/imessage-wrapped/releases/latest/download/Year-in-Yap.dmg",
+      "permanent": false
+    },
+    {
+      "source": "/(.*)",
       "has": [
         {
           "type": "host",
           "value": "imessagewrapped.vercel.app"
         }
       ],
-      "destination": "https://yearinyap.vercel.app/:path*",
+      "destination": "https://yearinyap.vercel.app/$1",
       "permanent": false
     },
     {
-      "source": "/:path*",
+      "source": "/(.*)",
       "has": [
         {
           "type": "host",
           "value": "imessage-wrapped-taupe.vercel.app"
         }
       ],
-      "destination": "https://yearinyap.vercel.app/:path*",
+      "destination": "https://yearinyap.vercel.app/$1",
       "permanent": false
     }
   ]

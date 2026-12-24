@@ -1,7 +1,6 @@
 // node shoot.mjs test.mjs <fake Mac folder>   Behaviour of the whole page, with real drops from an invented Mac.
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import assert from 'node:assert/strict';
 const IPHONE = { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Mobile/15E148 Safari/604.1', platform: 'iPhone' };
-const SAFARI = { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Safari/605.1.15', platform: 'MacIntel' };
 export default async ({ page, requests, errors, hooks, base, send, elsewhere, args }) => {
   const mac = path.resolve(args[0]), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-test-')), lib = mac + '/Library';
   const wrong = tmp + '/Holiday'; fs.mkdirSync(wrong); fs.writeFileSync(wrong + '/a.txt', 'x');
@@ -27,7 +26,7 @@ export default async ({ page, requests, errors, hooks, base, send, elsewhere, ar
     ok('it says what a click does', /Downloads the Mac app/.test(await text(p, '#land .receipt')));
     ok('nothing is downloaded before a click', await now(p, 0) === 0);
     await p.clickOn('#dive'); await p.until(`__site.at==='make'`, 15000); await settled(p);
-    ok('Dive in downloads the app, once', await now(p, 1) === 1 && downloads.at(-1).name === 'Year-in-Yap.zip' && downloads.at(-1).url === elsewhere);
+    ok('Dive in downloads the app, once', await now(p, 1) === 1 && downloads.at(-1).name === 'Year-in-Yap.dmg' && downloads.at(-1).url === elsewhere);
     ok('and shows how to open it', await p.js(`location.hash==='#make' && __site.step==='get' && /Now open.it/.test(document.getElementById('get-title').textContent)`));
     ok('no second download button', await p.js(`!document.getElementById('get-first').offsetWidth && !!document.getElementById('get-again').offsetWidth`));
     await p.js('history.back()'); await p.until(`__site.at===''`); await settled(p);
@@ -37,15 +36,13 @@ export default async ({ page, requests, errors, hooks, base, send, elsewhere, ar
     await p.close();
     const q = await page(1280, 800); await q.go('#make'); await q.until(`__site.at==='make'&&!document.getElementById('open')`, 15000); await q.sleep(600);
     ok('a link to that page downloads nothing by itself', await now(q, 0) === 0 && /Get the.app/.test(await text(q, '#get-title')));
-    ok('this browser leaves the zip packed, and the page says so', await q.js(`/Year-in-Yap\\.zip/.test(document.querySelector('[data-pane=get] .how').innerText)`));
+    ok('the steps name the file that comes', await q.js(`(a=>[...document.querySelectorAll('[data-pane=get] a[download]')].every(x=>x.getAttribute('href')===a)&&document.querySelector('[data-pane=get] .how strong').textContent===a)('Year-in-Yap.dmg')`));
     await q.clickOn('#get-first a'); ok('its button does', await now(q, 1) === 1 && /Now open.it/.test(await text(q, '#get-title')) && await q.js(`document.activeElement.id==='get-title'`));
     await q.close();
     const m = await page(1280, 800); await m.go('#make'); await m.until(`__site.at==='make'&&!document.getElementById('open')`, 15000); await m.sleep(600);
     await m.clickOn('#back'); await m.sleep(250); await m.js(`document.getElementById('dive').click()`); await m.sleep(1200);
     ok('a click while the page still moves does nothing, rather than half of it', await now(m, 0) === 0 && await m.js(`__site.at===''`));
     await m.clickOn('#dive'); await m.until(`__site.at==='make'`, 15000); ok('and the next one does all of it', await now(m, 1) === 1); await m.close();
-    const s = await page(1280, 800, SAFARI); await s.go('#make'); await s.until(`__site.at==='make'`, 15000);
-    ok('Safari unpacks it, so there the step is shorter', await s.js(`(t=>!/zip/.test(t)&&/double-click Year in Yap/.test(t))(document.querySelector('[data-pane=get] .how').innerText.replace(/\\s+/g,' '))`)); await s.close();
   }
   { // the demo, by mouse, to its end and on to Make yours
     const p = await page(1440, 900); await p.go('#make'); await p.until(`__site.at==='make'&&!document.getElementById('open')`, 15000); await p.sleep(700);

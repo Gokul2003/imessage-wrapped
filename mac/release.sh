@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the zip that anybody can open without a warning about malicious software. This UPLOADS the app to Apple, after asking.
+# Makes the disk image that anybody can open without a warning about malicious software. This UPLOADS the app to Apple, after asking.
 #
 #   ./release.sh                  through the Apple account in Xcode (Xcode > Settings > Apple Accounts)
 #   ./release.sh NOTARY_PROFILE   through a password saved once with: xcrun notarytool store-credentials NOTARY_PROFILE
@@ -7,12 +7,12 @@
 #
 # Needs a paid Apple developer account, and its "Developer ID Application" certificate in this Mac's keychain.
 # With more than one of those, choose: SIGN="Developer ID Application: NAME (TEAMID)" ./release.sh
-# Raise CFBundleVersion in Support/Info.plist for each release. The result is build/Year-in-Yap.zip.
+# Raise CFBundleVersion in Support/Info.plist for each release. The result is build/Year-in-Yap.dmg.
 set -eu
 cd "$(dirname "$0")"
 [ $# -le 1 ] || { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2; }
 PROFILE=${1:-} NAME="Year in Yap" OUT=build
-APP="$OUT/$NAME.app" ZIP="$OUT/Year-in-Yap.zip" ARCHIVE="$OUT/$NAME.xcarchive"
+APP="$OUT/$NAME.app" DISK="$OUT/Year-in-Yap.dmg" ARCHIVE="$OUT/$NAME.xcarchive"
 starts() { code=0; "$APP/Contents/MacOS/$NAME" --no-such-option || code=$?; [ $code = 64 ] || { echo "The app does not start (exit $code)."; exit 1; }; }    # 64: it knows no such option
 value() { plutil -extract "$1" raw "$2"; }
 
@@ -28,13 +28,15 @@ if [ -z "${CONTINUE:-}" ]; then
   git show HEAD:config.py | cmp -s - ../config.py || { echo "config.py has local changes. They, and any names in them, would be published. Undo them first."; exit 1; }
 
   SIGN=$IDENTITY ./build.sh
+  rm -f "$DISK"                                               # it comes back at the end, with Apple's approval in it
   codesign --verify --strict --deep "$APP"; starts
 
   printf 'Send %s %s (%s) to Apple for its check? [y/N] ' "$NAME" "$(value CFBundleShortVersionString Support/Info.plist)" "$(value CFBundleVersion Support/Info.plist)"
   read -r yes; [ "$yes" = y ] || exit 1
 
   if [ "$PROFILE" ]; then
-    xcrun notarytool submit "$ZIP" --keychain-profile "$PROFILE" --output-format plist >"$OUT/notary.plist"
+    ditto -c -k --keepParent --sequesterRsrc "$APP" "$OUT/sent.zip"
+    xcrun notarytool submit "$OUT/sent.zip" --keychain-profile "$PROFILE" --output-format plist >"$OUT/notary.plist"
   else
     # Xcode sends what it calls an archive: the app, and a note that says what it is
     TEAM=$(codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')
@@ -88,6 +90,8 @@ fi
 xcrun stapler validate "$APP"
 codesign --verify --strict --deep "$APP"; starts
 spctl --assess --type execute --verbose=2 "$APP"              # should say: accepted, source=Notarized Developer ID
-rm -f "$ZIP"; ditto -c -k --keepParent --sequesterRsrc "$APP" "$ZIP"
-shasum -a 256 "$ZIP"; du -h "$ZIP" | cut -f1
-echo "Ready: $ZIP. How to publish it: \"Releasing\" in README.md."
+# Around the app with the approval. The image has none of its own, and needs none, but it has to be signed: see disk.sh
+./disk.sh "$APP" "$DISK"
+codesign -dvv "$DISK" 2>&1 | grep -q '^Authority=Developer ID Application: ' || { rm -f "$DISK"; echo "The disk image is not signed with a Developer ID."; exit 1; }
+shasum -a 256 "$DISK"; du -h "$DISK" | cut -f1
+echo "Ready: $DISK. How to publish it: \"Releasing\" in README.md."
