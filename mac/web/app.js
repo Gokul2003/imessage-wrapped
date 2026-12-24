@@ -81,14 +81,14 @@ async function start(from) {
     working(0, 'Your Mac is asking.', 'Contacts are for the names. If you say no, people show up as “Unsaved”.');
     await show('work', from);
     names ??= await mac('contacts');
-    $('note').textContent = 'Next are your messages. Just click Allow.';     // seen when macOS asks by itself. Otherwise Card.swift does
+    $('note').textContent = 'Now your messages.';                           // the question for them is Card.swift
     await tell(await mac('messages', {anew: true}));
   } catch (e) { await explain('broken', null, e); }
   finally { busy = false; }
 }
 async function tell({state, files, detail}) {
   if (state === 'ok') return count(files);
-  if (state === 'cancelled') { $('homenote').textContent = 'Nothing was read. Whenever you’re ready.'; return show('home'); }
+  if (state === 'cancelled') { $('homenote').textContent = $('live').textContent = 'No texts were read. Whenever you’re ready.'; return show('home'); }
   await explain(state, null, detail);
   if (state !== 'refused') return;
   // Goes on by itself as soon as chat.db can be read
@@ -178,14 +178,18 @@ function offerPhotos() {
   button.textContent = ADD; button.disabled = false;
 }
 button.onclick = async () => {
-  const year = app.year, before = app.stories[year];
+  if (drawing) return;                                                    // by keyboard: the dots cover the button
+  const year = app.year, before = app.stories[year], story = $('story').contentWindow;
   button.disabled = true;
+  story.postMessage('wait', '*');                                         // nobody sees it under the question
   const answer = await mac('photos', {paths: before.closed}).catch(() => 'cancelled');
+  if (answer !== 'ok') story.postMessage('go on', '*');
   if (answer === 'wrong') { button.textContent = $('live').textContent = 'Not that folder. Try again'; button.disabled = false; return; }
   noThanks = true;                                                        // asked and answered, whatever the answer was
   if (answer === 'ok') {
     for (const y in app.stories) if (app.stories[y].closed.length) delete app.stories[y];     // the other years get theirs when they are next opened
     await play(year, before);
+    story.postMessage('go on', '*');                                      // if it could not be made again, the old one is still there
   } else if (answer !== 'cancelled') {
     button.textContent = $('live').textContent = answer === 'missing' ? 'Those photos are not on this Mac' : 'macOS kept them closed';
     await wait(5000);

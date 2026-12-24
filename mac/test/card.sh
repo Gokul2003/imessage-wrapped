@@ -1,8 +1,10 @@
 #!/bin/sh
 # The card over the open panel (Sources/Card.swift), with a real panel on an invented folder. Worth a run on every new macOS.
 #
-#   sh test/card.sh          a few seconds, behind all other windows: where do clicks land?
-#   sh test/card.sh live     comes to the front and moves the pointer and types by itself, for about 40 seconds. Hands off meanwhile.
+#   sh test/card.sh          a few seconds: where do clicks land?
+#   sh test/card.sh live     moves the pointer and types by itself, for about 50 seconds
+#
+# Both come to the front. Hands off meanwhile, and not with a locked screen.
 #
 # SHOTS=/some/folder also takes pictures. The terminal needs Accessibility for "live", and Screen Recording for the pictures.
 set -eu

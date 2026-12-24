@@ -103,13 +103,15 @@ final class Bridge: NSObject, WKURLSchemeHandler, WKScriptMessageHandlerWithRepl
     }
 
     static let texts = Card.Words(title: ["Can we count", "your texts?"], text: "This opens one folder: Messages.\nIt is only read, and nothing leaves this Mac.", click: "Just click Allow",
-                                  panel: "Your Messages folder is already chosen. Just click Allow.\nIt is only read, and nothing leaves this Mac.")
+                                  panel: "Your Messages folder is already chosen. Just click Allow.\nIt is only read, and nothing leaves this Mac.",
+                                  other: "Your Messages folder is not chosen any more. Click Cancel and start again.")
     static let groupPhotos = Card.Words(title: ["Group photos", "as well?"], text: "They are in one more folder: Attachments.\nOnly the pictures of your group chats are read.", click: "Just click Allow",
-                                        panel: "The group photos are in this folder. It is already chosen, so just click Allow.\nOnly the pictures of your group chats are read, and nothing leaves this Mac.")
+                                        panel: "The group photos are in this folder. It is already chosen, so just click Allow.\nOnly the pictures of your group chats are read, and nothing leaves this Mac.",
+                                        other: "The folder with the group photos is not chosen any more. Click Cancel to go on without them.")
 
     private func same(_ a: URL, _ b: URL) -> Bool { a.resolvingSymlinksInPath().standardizedFileURL.path == b.resolvingSymlinksInPath().standardizedFileURL.path }
 
-    /// First simply try: an earlier Allow may still hold, and macOS 27.3 can ask by itself. Then the panel. How long macOS took to
+    /// First simply try: an earlier Allow may still hold, or the app has Full Disk Access. Then the panel. How long macOS took to
     /// refuse says nothing about what the person wants, so a refusal always leads to the panel.
     /// anew: the person clicked the button. What they chose before is forgotten, or a wrong folder would come back for ever.
     private func messages(anew: Bool) async -> [String: Any] {

@@ -12,14 +12,15 @@ import SwiftUI
 /// And the panel as a sheet: it fades away after the card, so that the list flashes up at the end.
 @MainActor
 final class Card {
-    /// title: a line of the big question each. panel: what the panel itself says, for whoever looks under the card.
-    struct Words { let title: [String], text: String, click: String, panel: String }
+    /// title: a line of the big question each. panel: what the panel itself says, for whoever looks under the card. other: the same
+    /// once another folder is picked there, or none.
+    struct Words { let title: [String], text: String, click: String, panel: String, other: String }
 
     static let size = NSSize(width: 812, height: 378)       // no open panel gets narrower than this on macOS 27
     static let buttons = NSSize(width: 212, height: 62)     // what stays free, at the bottom right: there they are on every macOS
 
     private let panel: NSOpenPanel, words: Words, window: NSWindow, folder: String?
-    private var paper: [NSWindow] = [], veil: NSView?, clicks: Any?, list: Timer?, notes: [NSObjectProtocol] = []
+    private var paper: [NSWindow] = [], veil: NSView?, clicks: Any?, list: Timer?, notes: [NSObjectProtocol] = [], seen = false, tries = 0, last = 0.0
 
     init(_ panel: NSOpenPanel, for folder: URL, _ words: Words, over window: NSWindow) {
         self.panel = panel; self.words = words; self.window = window; self.folder = Self.path(folder)
@@ -70,6 +71,7 @@ final class Card {
 
     /// The panel in the middle of the window, and the card on the panel
     private func place() {
+        guard !paper.isEmpty else { return }                // without the card it is a window like any other
         let around = window.frame, free = Self.buttons
         panel.setFrameOrigin(NSPoint(x: (around.midX - panel.frame.width / 2).rounded(), y: (around.midY - panel.frame.height / 2).rounded()))
         let f = panel.frame
@@ -110,17 +112,25 @@ final class Card {
             MainActor.assumeIsolated {      // macOS reports only some of the changes, so this looks by itself
                 guard let self else { return }
                 if self.window.isKeyWindow { self.panel.makeKey() }     // after the Dock or full screen
-                guard Date().timeIntervalSince(start) > 0.5, let now = Self.path(self.panel.url), now != self.folder else { return }
+                let now = Self.path(self.panel.url)
+                if now == self.folder { self.seen = true; return }
+                // None at all: something was typed into the search field, and Allow is off. Or the list is not there yet
+                guard now == nil ? self.seen : Date().timeIntervalSince(start) > 0.5 else { return }
+                self.panel.message = self.words.other
                 self.lift()
             }
         }
     }
 
-    /// Should Allow ever do nothing, because a newer macOS minds the card, then the card goes too and leaves the plain panel.
+    /// Should Allow ever do nothing, because another macOS minds the card, then the card goes too and leaves the plain panel. Not after
+    /// the first click: that one may only have brought the app to the front.
     private func watchAllow() {
         clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
-            if let self, event.window === self.panel, event.locationInWindow.x > self.panel.frame.width - Self.buttons.width / 2 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.lift() }
+            // The click goes to the process that draws the panel. What arrives here is a stand-in for it, always in the middle of the
+            // panel, so only the pointer tells where it was. And it arrives twice or more, all within a few milliseconds
+            if let self, event.window === self.panel, NSRect(x: self.panel.frame.maxX - Self.buttons.width / 2, y: self.panel.frame.minY, width: Self.buttons.width / 2, height: Self.buttons.height).contains(NSEvent.mouseLocation) {
+                if event.timestamp - self.last > 0.5 { self.tries += 1; self.last = event.timestamp }
+                if self.tries > 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.lift() } }
             }
             return event
         }
@@ -200,7 +210,7 @@ struct Question: View {
 private struct Beside: View {
     let show: () -> Void
     var body: some View {
-        Button("See the folder", action: show).buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundColor(.ink.opacity(0.5))
+        Button("See the folder", action: show).buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundColor(.ink.opacity(0.6))
             .padding(.leading, 34).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }

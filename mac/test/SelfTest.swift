@@ -16,6 +16,7 @@ final class SelfTest: Outside, WKScriptMessageHandler {
     private let home: URL, now: String, zone: String, cardFile: String?, out: URL?, situation: String, screens: Bool, leak: String?
     private var web: WKWebView!, story: WKFrameInfo?, picture: Data?, bad = 0, checked = 0
     private var asked: [URL] = [], answers: [(URL) -> URL?] = []      // the panel: where it opened, and what the person will do next
+    private var waits: [Bool] = []                                     // was the story standing still while the panel was open?
     private var did: [String] = [], memory = Set<String>(), starts: [(high: Int, small: Bool)] = []
     private let began = Date()
 
@@ -44,7 +45,15 @@ final class SelfTest: Outside, WKScriptMessageHandler {
     override func pageDied() { if situation != "died" { fail("the web process ended") } }
 
     /// The panel. With no answer prepared the person clicks Allow and macOS does not accept it.
-    override func choose(_ folder: URL, _ words: Card.Words) async -> URL? { asked.append(folder); return answers.isEmpty ? folder : answers.removeFirst()(folder) }
+    override func choose(_ folder: URL, _ words: Card.Words) async -> URL? {
+        asked.append(folder)
+        if folder != messages { try? await Task.sleep(nanoseconds: 200_000_000); waits.append(await stands()) }
+        return answers.isEmpty ? folder : answers.removeFirst()(folder)
+    }
+    private func stands() async -> Bool {
+        guard let story else { return false }
+        return (try? await web.evaluateJavaScript("Story.paused", in: story, contentWorld: .page)) as? Bool ?? false
+    }
     override func save(_ name: String, _ data: Data) async -> Bool { picture = data; write(name, data); return true }
 
     /// What Contacts would answer: real CNContact objects, written out by the same code as in the app.
@@ -164,7 +173,8 @@ final class SelfTest: Outside, WKScriptMessageHandler {
             try await stops("broken", "a folder called Messages with a broken history: says so")
             try await press("fix"); try await until("app.screen === 'work'", 10)
             try await until("app.screen === 'home'", 30)
-            check("Cancel leads back to the start: \(try await js("document.getElementById('homenote').textContent") ?? "")", asked.count == 4)
+            let said = try await js("['homenote', 'live'].every(id => /^No texts were read/.test(document.getElementById(id).textContent))") as? Bool
+            check("Cancel leads back to the start: \(try await js("document.getElementById('homenote').textContent") ?? "")", asked.count == 4 && said == true)
             await shot("2-cancelled")
             try await press("go"); try await story()
             check("the panel came back every time, always in the real folder", asked == Array(repeating: messages, count: 5))
@@ -177,10 +187,14 @@ final class SelfTest: Outside, WKScriptMessageHandler {
             answers = [{ _ in elsewhere }, { _ in nil }, { $0 }]
             try await press("photos"); try await until("!document.getElementById('photos').disabled", 10)
             check("another folder: \(try await js("document.getElementById('photos').textContent") ?? "")", try await pictures(more: false, offered: true) && asked == [folder])
+            let goes = await stands() == false
+            check("the story waited meanwhile, and goes on", waits == [true] && goes)
             await shot("2-offer-wrong")
+            if let frame = self.story { _ = try await web.evaluateJavaScript("Story.pause(); 1", in: frame, contentWorld: .page) }
             try await press("photos"); try await until("document.getElementById('photos').hidden", 10)
             check("Cancel means no thanks: the button goes, the story stays", try await js("app.screen") as? String == "player" && asked.count == 2)
-            try await js("document.querySelector('#years button[data-year=\"all\"]').click()"); try await until("app.year === 'all'", 300)
+            check("a story that the person had stopped stays stopped", await stands())
+            try await js("document.querySelector('#years button[data-year=\"all\"]').click()"); try await until("app.year === 'all' && !drawing", 300)
             check("and it does not come back with another year", try await pictures(more: false, offered: false))
             try await js("(noThanks = false, offerPhotos())")
             try await press("photos"); try await until("/kept/.test(document.getElementById('photos').textContent)", 10)
@@ -271,7 +285,7 @@ final class SelfTest: Outside, WKScriptMessageHandler {
     }
 
     private func drawScreens() async throws {
-        let ask = "(working(0, 'Your Mac is asking.', 'Next are your messages. Just click Allow.'), show('work'))"
+        let ask = "(working(0, 'Your Mac is asking.', 'Now your messages.'), show('work'))"
         let draw = "(working(2, 'Drawing your story.', 'Everything happens on this Mac.', messages(182345)), show('work'))"
         let offer = "(app.stories[app.year].closed = ['x'], noThanks = false, offerPhotos(), show('player'))"
         // 27.3: the same screen as people with that macOS get it. "limit-first": before anything was counted.

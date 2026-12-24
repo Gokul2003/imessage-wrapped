@@ -44,14 +44,13 @@ refuses to make a zip if a trace of it is in the real app.
 | You see | It means |
 |---|---|
 | The story plays after Allow | One click is enough on this macOS. This is the usual result. |
-| The question goes away and a window with files is left | You clicked **See the folder**, or pressed a key that picks another folder, or this macOS did not take the click under the card. That window is the real one: click **Allow** there. |
+| The question goes away and a window with files is left | You clicked **See the folder**, or this macOS did not take the click under the card. That window is the real one: click **Allow** there. Or you pressed a key that picks another folder: click **Cancel**. For your messages, start again. For the group photos, the story goes on without them. |
 | The story plays without a question | The app could already read the folder: an earlier Allow still holds, or it has Full Disk Access. |
 | **+ Add group photos** beside the story | The story is complete without them. macOS did not open Attachments. The button asks for that folder; Cancel means no thanks. |
 | "macOS kept them closed" on that button | macOS did not accept that click either. Full Disk Access would open it. |
 | "Those photos are not on this Mac" on that button | They are in iCloud only. |
 | "Your Mac wants it by hand." | macOS did not accept the click for Messages. Click **Open Settings** and follow the steps there; the app notices and goes on by itself. |
-| macOS itself asks about your messages | macOS 27.3 or later has its own question for the Messages folder. Allow it. If the answer is no, the app's own question comes as well. |
-| "Nothing was read." | The question was cancelled. Click **Dive in** again. |
+| "No texts were read." | The question was cancelled. Click **Dive in** again. |
 | "Not that folder." | Another folder was chosen. **Try again** opens the right place. |
 | "Nothing in there." | This Mac has no saved messages. |
 | "Nobody in there yet." | There are messages, but no conversations with people. |
@@ -72,9 +71,11 @@ another Mac:
 
 - **The second click, for group photos.** Whether macOS accepts it is not known.
 - **The card over the folder window** (`Sources/Card.swift`) was tried on macOS 27.0.1 only. On another version it may sit a little
-  off, or macOS may not take the click under it. Then it goes away by itself after a moment. `sh test/card.sh live` tells.
-- **macOS 27.3 and later.** The Full Disk Access steps on the "by hand" screen come from Apple's description. On those the
-  Open Settings button can only open Privacy & Security, not the exact list, because Apple removed that link.
+  off, or macOS may not take the click under it. Then it goes away by itself after a second click. `sh test/card.sh live` tells.
+- **macOS 27.3 and later.** Whether the one click still opens Messages there is not known. For other protected folders it does.
+  Some say that macOS then asks by itself; we found no proof. If the click is refused, the "by hand" screen comes. Its Full Disk
+  Access steps are from Apple's description, and its Open Settings button can only open Privacy & Security, not the exact list,
+  because Apple removed that link.
 - **macOS 13.0** is the oldest version, and the story needs a WebKit from about 2023. Not tried, we have no older Mac.
 - **Intel** is built but was never run: this Mac has no Rosetta.
 
@@ -93,8 +94,9 @@ sh test/selftest.sh                     every situation that needs no person, wi
 sh test/selftest.sh "" quick            the same without that history, about 6 minutes
 PART=2/5 sh test/selftest.sh "" quick   only the second of five parts. They can run at the same time: about a minute.
 SHOTS=/some/folder sh test/selftest.sh "" quick      also draws every screen, large and small
-sh test/card.sh                         the question for the folder, over a real folder window with an invented folder
-sh test/card.sh live                    the same with real clicks and keys, about 40 seconds. Hands off meanwhile.
+sh test/card.sh                         the question for the folder, over a real folder window with an invented folder. A few
+                                        seconds. It comes to the front: hands off meanwhile, and not with a locked screen.
+sh test/card.sh live                    the same with real clicks and keys, about 50 seconds
 NATIVE=../venv/bin/python sh test/selftest.sh        also compares every number with the Terminal version
 ```
 

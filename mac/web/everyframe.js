@@ -5,6 +5,13 @@
   // A click on a link makes WebKit connect to its address before the app can say no. The app has no links, so none may work.
   for (const kind of ['click', 'auxclick']) addEventListener(kind, e => { if (e.composedPath().some(el => /^(a|area)$/.test(el.localName))) e.preventDefault(); }, true);
   if (window === top) return;
+  // While the Mac asks for the group photos the story waits. One that the person had stopped stays stopped.
+  let waits = false;
+  addEventListener('message', e => {
+    if (e.source !== top) return;
+    if (e.data === 'wait' && !Story.paused) { Story.pause(); waits = true; }
+    if (e.data === 'go on' && waits) { Story.resume(); waits = false; }
+  });
   const mac = webkit.messageHandlers.mac, made = new Map(), create = URL.createObjectURL, revoke = URL.revokeObjectURL;
   URL.createObjectURL = blob => { const url = create.call(URL, blob); made.set(url, blob); return url; };
   URL.revokeObjectURL = url => { made.delete(url); revoke.call(URL, url); };

@@ -5,7 +5,7 @@ import ScreenCaptureKit
 @main @MainActor
 final class CardTest: NSObject, NSApplicationDelegate {
     private let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true), live = CommandLine.arguments.contains("live")
-    private let shots = ProcessInfo.processInfo.environment["SHOTS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    private let shots = ProcessInfo.processInfo.environment["SHOTS"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
     private let outside = Outside(), page = NSTextField(labelWithString: "This is only a test.")
     private var bad = 0, answer: String?
 
@@ -33,14 +33,16 @@ final class CardTest: NSObject, NSApplicationDelegate {
 
     private var window: NSWindow { outside.window! }
     private var panel: NSOpenPanel? { NSApp.windows.lazy.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible } }
-    private var pieces: Int { panel?.childWindows?.count ?? 0 }
+    private var pieces: Int { panel?.childWindows?.filter { type(of: $0) == NSWindow.self }.count ?? 0 }      // ours: during a search macOS puts one of its own there
     private func check(_ what: String, _ ok: Bool) { print(ok ? "ok     " + what : "WRONG  " + what); if !ok { bad += 1 } }
     private func nap(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+    private func until(_ done: () -> Bool) async { for _ in 0..<500 { if done() { return }; await nap(0.01) } }     // at most about 5 seconds
 
     private func ask(_ words: Card.Words? = nil) async {
         answer = nil
         Task { answer = await outside.choose(folder, words ?? Bridge.texts)?.lastPathComponent ?? "cancelled" }
-        await nap(0.8)
+        await until { under(allow) == "panel" }         // the first one in a program takes macOS about a second
+        await nap(0.5)
     }
     /// From the bottom right of the panel, or from its top left when negative
     private func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint { let f = panel?.frame ?? .zero; return NSPoint(x: x < 0 ? f.minX - x : f.maxX - x, y: y < 0 ? f.maxY + y : f.minY + y) }
@@ -74,16 +76,16 @@ final class CardTest: NSObject, NSApplicationDelegate {
         await shot("card")
         check("a click on Allow and on Cancel reaches the panel", under(allow) == "panel" && under(cancel) == "panel")
         check("a click anywhere else on it reaches the card", [point(-400, -190), point(-60, -190), point(-60, 20), point(90, -60), point(60, 66), point(220, 32)].allSatisfy { under($0) == "card" })
-        window.setFrameOrigin(NSPoint(x: window.frame.minX - 40, y: window.frame.minY - 10))
-        await nap(0.3)
-        check("it moves along with the window", under(allow) == "panel" && abs((panel?.frame.midX ?? 0) - window.frame.midX) < 2)
         let small = panel?.frame.size ?? .zero, covered = { [self] in [point(-400, -190), point(-60, -190), point(-60, 20), point(90, -60), point(60, 66), point(220, 32), point(4, -30)].allSatisfy { under($0) == "card" } && under(allow) == "panel" && under(cancel) == "panel" }
+        window.setFrameOrigin(NSPoint(x: window.frame.minX - 40, y: window.frame.minY - 10))
+        await nap(0.1); await until(covered)            // macOS says a moment later which window is where, on a busy Mac later still
+        check("it moves along with the window", covered() && abs((panel?.frame.midX ?? 0) - window.frame.midX) < 2)
         window.setContentSize(NSSize(width: 960, height: 660))
-        await nap(0.3)
+        await nap(0.1); await until(covered)
         check("it stays in the middle when the window changes", abs((panel?.frame.midX ?? 0) - window.frame.midX) < 2 && abs((panel?.frame.midY ?? 0) - window.frame.midY) < 2 && covered())
         panel?.setContentSize(NSSize(width: 900, height: 460))
-        await nap(0.3)
-        check("the card follows when macOS makes the panel larger", (panel?.frame.width ?? 0) > small.width && covered())
+        await nap(0.1); await until(covered)
+        check("the card follows when macOS makes the panel larger (\(Int(small.width)) to \(Int(panel?.frame.width ?? 0)), \(covered() ? "all" : "not all") under it)", (panel?.frame.width ?? 0) > small.width && covered())
         await shot("card-larger")
         window.setContentSize(NSSize(width: 1180, height: 800))
         check("the window cannot be closed meanwhile", window.standardWindowButton(.closeButton)?.isEnabled == false)
@@ -91,6 +93,7 @@ final class CardTest: NSObject, NSApplicationDelegate {
         await nap(0.4)
         check("Cancel leaves nothing behind", answer == "cancelled" && panel == nil && NSApp.windows.filter(\.isVisible).count == 1 && page.subviews.count == before && window.standardWindowButton(.closeButton)?.isEnabled == true)
         await ask(Bridge.groupPhotos)
+        check("the question for the group photos has its card too", covered())
         await shot("card-group-photos")
         panel?.cancel(nil)
         await nap(0.3)
@@ -123,11 +126,16 @@ final class CardTest: NSObject, NSApplicationDelegate {
         check("Esc cancels, also after that click: \(answer ?? "no answer")", answer == "cancelled")
         for (name, key, with) in [("down", 125, []), ("cmd-up", 126, .maskCommand), ("cmd-D", 2, .maskCommand)] as [(String, CGKeyCode, CGEventFlags)] {
             await ask(); await press((key, with))
-            check("\(name) picks \(panel?.url?.lastPathComponent ?? "-") in the list, and so the card goes", panel?.url?.lastPathComponent != folder.lastPathComponent && pieces == 0)
+            check("\(name) picks \(panel?.url?.lastPathComponent ?? "-") in the list, and so the card goes and the window says so", panel != nil && panel?.url?.lastPathComponent != folder.lastPathComponent && pieces == 0 && panel?.message == Bridge.texts.other)
             panel?.cancel(nil); await nap(0.2)
         }
         await ask(); await press((48, []), (1, [])); await nap(0.5)
-        check("a key that picks nothing leaves the card", pieces == 2)
+        check("tab and S: the card is there as long as the folder is (\(panel?.url?.lastPathComponent ?? "none"))", (pieces == 2) == (panel?.url?.lastPathComponent == folder.lastPathComponent))
+        panel?.cancel(nil); await nap(0.2)
+        await ask(); await press((3, .maskCommand), (1, [])); await until { pieces == 0 }; await nap(0.2)
+        check("something typed into the search field: Allow is off, so the card goes and the window says so", panel != nil && panel?.url == nil && pieces == 0 && panel?.message == Bridge.texts.other)
+        for _ in 1...6 where answer == nil { await press((53, [])); await nap(0.4) }       // one each for the suggestions, the search and the window
+        check("and Esc leads out of it: \(answer ?? "no answer")", answer == "cancelled")
         panel?.cancel(nil); await nap(0.2)
         await ask(); await press((36, []))
         check("Return allows: \(answer ?? "no answer")", answer == folder.lastPathComponent)
@@ -137,25 +145,22 @@ final class CardTest: NSObject, NSApplicationDelegate {
         check("Cancel cancels: \(answer ?? "no answer")", answer == "cancelled")
         await ask(); await click(point(-70, 31))
         check("See the folder takes the card away", answer == nil && pieces == 0)
-        await shot("card-taken-away")
+        // No picture of it: its sidebar is that of this Mac. A new size keeps its middle, or its left edge, but does not bring it back
+        panel?.setFrameOrigin(NSPoint(x: (panel?.frame.minX ?? 0) + 40, y: (panel?.frame.minY ?? 0) - 30)); panel?.setContentSize(NSSize(width: 900, height: 460)); await nap(0.3)
+        check("and then it is a window like any other", abs((panel?.frame.midX ?? 0) - window.frame.midX) > 20 && (panel?.frame.width ?? 0) > 890)
         panel?.cancel(nil); await nap(0.2)
 
-        // A macOS that turns Allow off because of the card. This mask is what makes macOS 27 do it
-        await ask()
-        let mask = CALayer()
-        mask.frame = CGRect(origin: .zero, size: Card.buttons); mask.backgroundColor = .black
-        panel?.contentView?.layer?.mask = mask
-        await nap(0.4); panel?.cancel(nil); await nap(0.2)
-        answer = nil; Task { answer = await outside.choose(folder, Bridge.texts)?.lastPathComponent ?? "cancelled" }
-        for _ in 0..<50 where panel == nil { await nap(0.01) }
-        panel?.contentView?.layer?.mask = mask
-        await nap(0.8); await click(allow)
-        check("when Allow does nothing, the card is still there for a moment", answer == nil && pieces == 2)
-        panel?.contentView?.layer?.mask = nil
+        // A macOS that minds the card would turn Allow off. For the app that is the same as a click just below the button: the panel gets it,
+        // and nothing happens. Not to be tried with a mask over the panel, because then the click comes here by another way
+        let below = { [self] in point(60, 8) }
+        await ask(); await click(point(1, 200)); await click(point(1, 200)); await click(below()); await nap(1.8)
+        check("clicks on the edge, and one that Allow does not answer, leave the card", answer == nil && pieces == 2)
+        await click(below())
+        check("after a second one it is still there for a moment", answer == nil && pieces == 2)
         await nap(1.6)
         check("and then goes by itself", answer == nil && pieces == 0)
         await click(allow)
-        check("so that Allow works after all: \(answer ?? "no answer")", answer == folder.lastPathComponent)
+        check("so that Allow works: \(answer ?? "no answer")", answer == folder.lastPathComponent)
 
         await ask()
         window.miniaturize(nil); await nap(1.2); window.deminiaturize(nil); await nap(1.2)

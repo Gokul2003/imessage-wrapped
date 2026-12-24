@@ -81,7 +81,7 @@ class Outside: NSObject {
         panel.canCreateDirectories = false
         panel.showsHiddenFiles = true
         panel.directoryURL = folder
-        panel.title = folder.lastPathComponent
+        panel.title = words.title.joined(separator: " ")    // not drawn on macOS 27, but VoiceOver reads it out
         panel.prompt = "Allow"
         NSApp.activate(ignoringOtherApps: true)
         return await Card(panel, for: folder, words, over: window!).ask()
